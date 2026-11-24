@@ -126,5 +126,12 @@
     "prevText": ["3"],
     "toggleVideoRecord": ["v"],
     "toggleLEDblinking": ["L"]
+  },
+  "robot_model": {
+    "model": "primitive",
+    "ai_hat": true,
+    "servo_driver_hat": true,
+    "motor_driver_hat": true,
+    "gpio_expansion_board": true
   }
 }

@@ -2,12 +2,16 @@
   <VideoBox />
   <GaugesBlock class="gauges">
     <ToggleableView setting="general.robot_3d_view" v-if="!isMobile">
-      <CarModelViewer
-        class="portrait:display-hidden absolute -top-[90%]"
-        :zoom="4"
-        :rotationY="20"
-        :rotationX="0"
-      />
+      <div
+        class="relative h-52 w-72 shrink-0 lg:h-64 lg:w-80"
+        aria-label="Live robot model"
+      >
+        <CarModelViewer
+          :zoom="{ primitive: 7, rc_robot: 13 }"
+          :rotationY="140"
+          :rotationX="-15"
+        />
+      </div>
     </ToggleableView>
   </GaugesBlock>
 </template>

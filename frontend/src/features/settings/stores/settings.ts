@@ -48,6 +48,13 @@ export interface State {
 export const defaultState: State = {
   savingPhotoSettings: false,
   data: {
+    robot_model: {
+      model: "primitive",
+      ai_hat: true,
+      servo_driver_hat: true,
+      motor_driver_hat: true,
+      gpio_expansion_board: true,
+    },
     photo: { presets: [], selected_preset_id: null },
     pmic: {
       enabled: true,
@@ -112,7 +119,7 @@ export const useStore = defineStore("settings", {
     generalSettings({ data }) {
       const cameraStore = useCameraStore();
       const streamStore = useStreamStore();
-      const settingsData = pick(["general", "pmic"], data);
+      const settingsData = pick(["general", "pmic", "robot_model"], data);
       return {
         ...settingsData,
         camera: cameraStore.data,

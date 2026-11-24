@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Annotated
 
 from app.api import deps
 from app.core.logger import Logger
-from app.schemas.settings import Settings, SettingsUpdateRequest
+from app.schemas.settings import RobotModelSettings, Settings, SettingsUpdateRequest
 from app.util.doc_util import build_response_description
 from fastapi import APIRouter, Depends, Request
 
@@ -62,6 +62,12 @@ async def update_settings(
     connection_manager: "ConnectionService" = request.app.state.app_manager
 
     data = new_settings.model_dump(exclude_unset=True)
+
+    if "robot_model" in data:
+        current = await asyncio.to_thread(file_service.load_settings)
+        data["robot_model"] = RobotModelSettings.model_validate(
+            {**current.get("robot_model", {}), **data["robot_model"]}
+        ).model_dump()
 
     logger.info("Updating settings with %s", data)
 

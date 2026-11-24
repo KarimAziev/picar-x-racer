@@ -1,6 +1,15 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { colors, MeshFactory } from "./MeshFactory";
+import {
+  colors,
+  MeshFactory,
+} from "@/features/controller/components/CarModelViewer/MeshFactory";
+import {
+  disposeModel,
+  loadCadModel,
+  type CadRobotModel,
+} from "@/features/controller/components/CarModelViewer/robotModel";
+import type { RobotModelSettings } from "@/features/settings/interface";
 
 /**
  * The original Picar-x model has a length of 25.4 cm (0.254 meters),
@@ -15,6 +24,46 @@ import { colors, MeshFactory } from "./MeshFactory";
 
 export class CarModelRenderer {
   private scene: THREE.Scene;
+  private orbitControls: OrbitControls;
+  private animationFrame = 0;
+  private disposed = false;
+  private modelRequest = 0;
+  private cadModel: CadRobotModel | null = null;
+  private lastFrameTime = 0;
+  private wheelRotation = 0;
+
+  public async setModel(settings: RobotModelSettings): Promise<boolean> {
+    const request = ++this.modelRequest;
+    if (settings.model === "primitive") {
+      this.showPrimitiveModel();
+      return true;
+    }
+    try {
+      const model = await loadCadModel({ ...settings }, this.bodyLength);
+      if (this.disposed || request !== this.modelRequest) {
+        disposeModel(model);
+        return false;
+      }
+      if (this.cadModel) disposeModel(this.cadModel);
+      this.cadModel = model;
+      this.cameraObject.add(model);
+      this.body.visible = false;
+      this.orbitNeedsUpdate = true;
+      return true;
+    } catch {
+      if (!this.disposed && request === this.modelRequest)
+        this.showPrimitiveModel();
+      return false;
+    }
+  }
+
+  private showPrimitiveModel() {
+    if (this.cadModel) disposeModel(this.cadModel);
+    this.cadModel = null;
+    this.body.visible = true;
+    this.orbitNeedsUpdate = true;
+  }
+
   public camera: THREE.PerspectiveCamera;
   public cameraObject: THREE.Object3D;
   private detectedWall: THREE.Mesh;
@@ -96,8 +145,8 @@ export class CarModelRenderer {
       height: 400,
     },
   ) {
-    this.height = params.height;
-    this.width = params.width;
+    this.height = Math.max(params.height, 1);
+    this.width = Math.max(params.width, 1);
     this.bodyLength = params.bodyLength || 1.5;
     this.scaleFactor = this.bodyLength / CarModelRenderer.originalLength;
     this.initialize();
@@ -108,12 +157,19 @@ export class CarModelRenderer {
     this.prevWidth = this.width;
     this.height = height;
     this.width = width;
+    if (width <= 0 || height <= 0) return;
     const w = width;
     const h = height;
     const fullWidth = w;
     const fullHeight = h;
     this.renderer.setSize(width, height);
     this.camera.setViewOffset(fullWidth, fullHeight, w * 0, h * 0, w, h);
+  }
+
+  public setZoom(zoom: number) {
+    this.camera.zoom = zoom;
+    this.camera.updateProjectionMatrix();
+    this.orbitNeedsUpdate = true;
   }
 
   public updatePan(pan: number) {
@@ -187,7 +243,15 @@ export class CarModelRenderer {
     directionalLight.position.set(1, 2, 4).normalize();
     this.scene.add(directionalLight);
 
-    this.renderer = new THREE.WebGLRenderer({ alpha: true });
+    this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    const skyLight = new THREE.HemisphereLight(0xffffff, 0x607080, 2);
+    this.scene.add(skyLight);
+    const fillLight = new THREE.DirectionalLight(0xffffff, 2);
+    fillLight.position.set(-3, 5, -4);
+    this.scene.add(fillLight);
     this.rootElement.appendChild(this.renderer.domElement);
 
     this.cameraObject = new THREE.Object3D();
@@ -234,12 +298,13 @@ export class CarModelRenderer {
     this.detectedWall.visible = false;
     this.body.add(this.detectedWall);
 
-    new OrbitControls(this.camera, this.renderer.domElement).addEventListener(
-      "change",
-      () => {
-        this.orbitNeedsUpdate = true;
-      },
+    this.orbitControls = new OrbitControls(
+      this.camera,
+      this.renderer.domElement,
     );
+    this.orbitControls.addEventListener("change", () => {
+      this.orbitNeedsUpdate = true;
+    });
 
     this.cameraObject.add(this.body);
     this.scene.add(this.cameraObject);
@@ -251,7 +316,7 @@ export class CarModelRenderer {
 
     this.renderer.render(this.scene, this.camera);
 
-    requestAnimationFrame(this.animate.bind(this));
+    this.animationFrame = requestAnimationFrame(this.animate.bind(this));
   }
 
   private renderDistance() {
@@ -311,12 +376,12 @@ export class CarModelRenderer {
     }
   }
 
-  private updateState(force?: boolean) {
+  private updateState(force: boolean, deltaSeconds: number) {
     const shouldUpdate =
       force ||
       !![
         [true, this.initted],
-        [0, this.speed],
+        [0, this.speed * this.direction],
         [this.prevTilt, this.tilt],
         [this.prevPan, this.pan],
         [this.prevSpeed, this.speed],
@@ -327,7 +392,25 @@ export class CarModelRenderer {
         [this.prevHeight, this.height],
       ].find(([a, b]) => a !== b);
 
-    if (shouldUpdate) {
+    if (shouldUpdate && this.cadModel) {
+      this.wheelRotation =
+        (this.wheelRotation +
+          this.direction *
+            (this.speed / 100) *
+            (CarModelRenderer.maxRPM / 60) *
+            Math.PI *
+            2 *
+            deltaSeconds) %
+        (Math.PI * 2);
+      this.cadModel.updatePose({
+        pan: this.pan,
+        tilt: this.tilt,
+        steering: this.servoAngle,
+        distance: this.distance,
+        wheelRotation: this.wheelRotation,
+      });
+    }
+    if (shouldUpdate && !this.cadModel) {
       this.head.rotation.copy(
         new THREE.Euler(
           THREE.MathUtils.degToRad(-this.tilt),
@@ -335,29 +418,23 @@ export class CarModelRenderer {
           Math.PI / 2,
         ),
       );
-      this.prevTilt = this.tilt;
-      this.prevPan = this.pan;
-    }
-    if (shouldUpdate) {
       this.rotateWheels();
-      this.prevSpeed = this.speed;
-      this.prevDirection = this.direction;
-    }
-    if (shouldUpdate) {
       this.renderDistance();
-      this.prevDistance = this.distance;
-    }
-    if (shouldUpdate) {
       this.frontWheelAxle.rotation.y = THREE.MathUtils.degToRad(
         -this.servoAngle,
       );
-      this.prevServoAngle = this.servoAngle;
     }
 
     if (shouldUpdate) {
       this.initted = true;
       this.prevWidth = this.width;
       this.prevHeight = this.height;
+      this.prevTilt = this.tilt;
+      this.prevPan = this.pan;
+      this.prevSpeed = this.speed;
+      this.prevDirection = this.direction;
+      this.prevDistance = this.distance;
+      this.prevServoAngle = this.servoAngle;
     }
 
     this.sceneNeedsUpdate = shouldUpdate;
@@ -380,14 +457,20 @@ export class CarModelRenderer {
     return (value / 1.5) * this.bodyLength;
   }
 
-  private animate() {
-    this.updateState(this.orbitNeedsUpdate);
+  private animate(timestamp: number) {
+    if (this.disposed) return;
+    const deltaSeconds = Math.min(
+      Math.max((timestamp - this.lastFrameTime) / 1000, 0),
+      0.1,
+    );
+    this.lastFrameTime = timestamp;
+    this.updateState(this.orbitNeedsUpdate, deltaSeconds);
     if (this.sceneNeedsUpdate) {
       this.renderer.render(this.scene, this.camera);
       this.sceneNeedsUpdate = false;
       this.orbitNeedsUpdate = false;
     }
-    requestAnimationFrame(this.animate.bind(this));
+    this.animationFrame = requestAnimationFrame(this.animate.bind(this));
   }
 
   private createBody() {
@@ -824,7 +907,14 @@ export class CarModelRenderer {
   }
 
   public dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.modelRequest++;
+    cancelAnimationFrame(this.animationFrame);
+    this.orbitControls.dispose();
+    disposeModel(this.scene);
     this.renderer.dispose();
+    this.renderer.domElement.remove();
   }
 
   private createHead() {

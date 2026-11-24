@@ -22,6 +22,9 @@
   <Panel header="Appearance" toggleable>
     <SwitchSettings />
   </Panel>
+  <Panel header="Robot 3D model" toggleable>
+    <RobotModelSettings />
+  </Panel>
   <Panel header="Theme" toggleable>
     <PrimaryColor />
     <SurfaceColor />
@@ -30,6 +33,7 @@
 </template>
 
 <script setup lang="ts">
+import RobotModelSettings from "@/features/settings/components/general/RobotModelSettings.vue";
 import Panel from "@/ui/Panel.vue";
 import { defineAsyncComponent } from "vue";
 import SwitchSettings from "@/features/settings/components/general/SwitchSettings.vue";

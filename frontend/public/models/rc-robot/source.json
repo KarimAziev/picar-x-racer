@@ -1,0 +1,37 @@
+{
+  "source": "https://github.com/KarimAziev/picar-cad",
+  "assembly": "scad/rc_robot_assembly.scad",
+  "revision": "91bd2b659de56c46a3272f3ba137d5676e38867e",
+  "working_tree_modified": true,
+  "license": "GPL-3.0-or-later",
+  "hat_bit_order": [
+    "show_rpi_ai_hat",
+    "show_rpi_servo_driver_hat",
+    "show_rpi_motor_driver_hat",
+    "show_rpi_gpio_expansion_board"
+  ],
+  "clustering_resolution_mm": 0.65,
+  "bounds_mm": [
+    [
+      -105.0,
+      -269.318784,
+      -34.11822
+    ],
+    [
+      105.0,
+      153.00176,
+      157.5
+    ]
+  ],
+  "rig_nodes": [
+    "pan",
+    "tilt",
+    "steer-left",
+    "steer-right",
+    "front-left",
+    "front-right",
+    "rear-left",
+    "rear-right"
+  ],
+  "openscad": "OpenSCAD version 2026.06.12"
+}

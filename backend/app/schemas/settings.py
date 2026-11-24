@@ -1,4 +1,4 @@
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
 from app.schemas.camera import CameraSettings
 from app.schemas.photo import PhotoSettings
@@ -7,7 +7,7 @@ from app.schemas.stream import StreamSettings
 from app.schemas.tts import TTSSettings
 from app.schemas.detection import DetectionSettings
 from app.util.pydantic_helpers import partial_model
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Keybindings(BaseModel):
@@ -207,10 +207,22 @@ class PmicSettings(BaseModel):
     refresh_seconds: int = Field(default=5, ge=1, le=300)
 
 
+class RobotModelSettings(BaseModel):
+    """Visual robot model and the CAD electronics stack."""
+
+    model: Literal["primitive", "rc_robot"] = "primitive"
+    ai_hat: bool = True
+    servo_driver_hat: bool = True
+    motor_driver_hat: bool = True
+    gpio_expansion_board: bool = True
+
+
 class Settings(BaseModel):
     """
     A model representing application-wide settings.
     """
+
+    robot_model: RobotModelSettings = Field(default_factory=RobotModelSettings)
 
     photo: PhotoSettings = Field(default_factory=PhotoSettings)
 
@@ -261,4 +273,11 @@ class Settings(BaseModel):
 
 @partial_model
 class SettingsUpdateRequest(Settings):
-    pass
+    @field_validator("robot_model")
+    @classmethod
+    def validate_robot_model(
+        cls, value: Optional[RobotModelSettings]
+    ) -> RobotModelSettings:
+        if value is None:
+            raise ValueError("robot_model must be an object")
+        return value

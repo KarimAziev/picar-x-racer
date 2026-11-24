@@ -121,3 +121,26 @@ describe("camera exposure and focus settings", () => {
     expect(camera.controlsLoading["v4l2:/dev/video0"]).toBe(false);
   });
 });
+
+describe("robot model preferences", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+  });
+
+  it("saves model and HAT choices with the general settings", async () => {
+    const store = useSettingsStore();
+    store.data.robot_model.model = "rc_robot";
+    store.data.robot_model.ai_hat = false;
+    await store.saveSettings();
+    expect(postMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({
+      robot_model: {
+        model: "rc_robot",
+        ai_hat: false,
+        servo_driver_hat: true,
+        motor_driver_hat: true,
+        gpio_expansion_board: true,
+      },
+    }));
+  });
+});

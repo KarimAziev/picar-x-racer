@@ -18,6 +18,7 @@ export interface ValueLabelOption<T = string> {
 }
 
 export interface Settings {
+  robot_model: RobotModelSettings;
   photo: PhotoSettings;
   general: General;
   pmic: PmicSettings;
@@ -28,6 +29,14 @@ export interface Settings {
   stream: StreamSettings;
   detection: DetectionSettings;
   keybindings: Partial<Record<ControllerActionName, string[] | null>>;
+}
+
+export interface RobotModelSettings {
+  model: "primitive" | "rc_robot";
+  ai_hat: boolean;
+  servo_driver_hat: boolean;
+  motor_driver_hat: boolean;
+  gpio_expansion_board: boolean;
 }
 
 export interface PmicSettings {
