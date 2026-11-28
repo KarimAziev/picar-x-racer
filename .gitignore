@@ -166,4 +166,5 @@ cython_debug/
 /data/*
 
 /runs/
+output/
 /.agent-shell/
