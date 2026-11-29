@@ -43,6 +43,8 @@ const preferences: RobotModelSettings = {
   motor_driver_hat: true,
   gpio_expansion_board: true,
 };
+const createCadModel = () =>
+  Object.assign(new THREE.Group(), { updatePose: vi.fn() });
 
 describe("robot viewer model lifecycle", () => {
   let renderer: CarModelRenderer;
@@ -83,7 +85,7 @@ describe("robot viewer model lifecycle", () => {
   });
 
   it("keeps the current CAD model visible until its replacement is ready", async () => {
-    const current = new THREE.Group();
+    const current = createCadModel();
     loadCadModel.mockResolvedValueOnce(current);
     await renderer.setModel(preferences);
     let complete: (model: THREE.Group) => void = () => {};
@@ -95,11 +97,28 @@ describe("robot viewer model lifecycle", () => {
     const pending = renderer.setModel({ ...preferences, ai_hat: false });
     expect(current.parent).toBe(renderer.cameraObject);
     expect(renderer.cameraObject.children[0].visible).toBe(false);
-    const replacement = new THREE.Group();
+    const replacement = createCadModel();
     complete(replacement);
     expect(await pending).toBe(true);
     expect(current.parent).toBeNull();
     expect(replacement.parent).toBe(renderer.cameraObject);
+  });
+
+  it("renders the selected model and its pose before loading resolves", async () => {
+    const model = createCadModel();
+    loadCadModel.mockResolvedValueOnce(model);
+    renderer.updatePan(30);
+    const count = renderFrame.mock.calls.length;
+
+    expect(await renderer.setModel(preferences)).toBe(true);
+    expect(model.updatePose).toHaveBeenCalledWith(
+      expect.objectContaining({ pan: 30 }),
+    );
+    expect(renderFrame).toHaveBeenCalledTimes(count + 1);
+
+    await renderer.setModel({ ...preferences, model: "primitive" });
+    expect(renderFrame).toHaveBeenCalledTimes(count + 2);
+    expect(renderer.cameraObject.children[0].visible).toBe(true);
   });
 
   it("animates CAD telemetry and stops redrawing when stationary", async () => {
@@ -143,7 +162,7 @@ describe("robot viewer model lifecycle", () => {
   });
 
   it("releases a loaded CAD model and stops rendering on unmount", async () => {
-    const model = new THREE.Group();
+    const model = createCadModel();
     const geometry = new THREE.BoxGeometry();
     const dispose = vi.spyOn(geometry, "dispose");
     model.add(new THREE.Mesh(geometry, new THREE.MeshPhongMaterial()));

@@ -48,7 +48,7 @@ export class CarModelRenderer {
       this.cadModel = model;
       this.cameraObject.add(model);
       this.body.visible = false;
-      this.orbitNeedsUpdate = true;
+      this.renderModel();
       return true;
     } catch {
       if (!this.disposed && request === this.modelRequest)
@@ -61,7 +61,15 @@ export class CarModelRenderer {
     if (this.cadModel) disposeModel(this.cadModel);
     this.cadModel = null;
     this.body.visible = true;
-    this.orbitNeedsUpdate = true;
+    this.renderModel();
+  }
+
+  private renderModel() {
+    // The canvas must contain the selected model before setModel resolves.
+    this.updateState(true, 0);
+    this.renderer.render(this.scene, this.camera);
+    this.sceneNeedsUpdate = false;
+    this.orbitNeedsUpdate = false;
   }
 
   public camera: THREE.PerspectiveCamera;
