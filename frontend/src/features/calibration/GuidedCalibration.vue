@@ -150,40 +150,61 @@
       />
       <template v-else>
         <div
-          v-if="kind === 'speed' && status"
+          v-if="powered && status"
           class="my-4 rounded-lg border border-slate-300 p-4 dark:border-slate-600"
-          aria-label="Speed measurements"
+          :aria-label="
+            kind === 'stopping' ? 'Stopping measurements' : 'Speed measurements'
+          "
           aria-live="polite"
         >
           <h4 class="font-semibold">
             {{
-              speedProgress.complete
+              measurementProgress.complete
                 ? "Measurements ready to review"
-                : `${speedProgress.remaining} successful trials remaining`
+                : `${measurementProgress.remaining} successful trials remaining`
             }}
           </h4>
-          <ul class="my-3 grid gap-2 text-sm sm:grid-cols-2">
+          <ul
+            v-if="kind !== 'stopping' || stoppingProgress.configured"
+            class="my-3 grid gap-2 text-sm sm:grid-cols-2"
+          >
             <li
-              v-for="step in speedProgress.steps"
+              v-for="step in measurementProgress.steps"
               :key="`${step.direction}-${step.power}`"
             >
               {{ speedStepLabel(step) }}:
               {{ Math.min(2, step.trials.length) }}/2
             </li>
           </ul>
-          <p class="text-sm">
+          <p v-if="kind === 'speed'" class="text-sm">
             Each pair must agree within 10%. Consistent trials are selected for
             review; all recorded trials stay available below.
           </p>
-          <p v-if="speedProgress.next" class="mt-2 text-sm font-semibold">
-            Next: {{ speedStepLabel(speedProgress.next) }} —
+          <p v-else-if="stoppingProgress.configured" class="text-sm">
+            Record two stops in each direction at the calibrated maximum speed.
+            Trials that reach at least 95% of that speed are selected for
+            review. The longest measured stopping distance is used.
+          </p>
+          <p v-else class="text-sm">
+            Complete Driving speed before measuring stopping distance.
+          </p>
+          <p
+            v-if="
+              measurementProgress.next &&
+              (kind !== 'stopping' || stoppingProgress.configured)
+            "
+            class="mt-2 text-sm font-semibold"
+          >
+            Next: {{ speedStepLabel(measurementProgress.next) }} —
             {{
-              speedProgress.next.trials.length ? "repeat once" : "two trials"
+              measurementProgress.next.trials.length
+                ? "repeat once"
+                : "two trials"
             }}. Keep the robot facing the wall for both directions.
           </p>
           <div v-if="!sessionId" class="mt-3 flex flex-wrap gap-3">
             <button
-              v-if="speedProgress.complete"
+              v-if="measurementProgress.complete"
               type="button"
               class="guide-primary"
               :disabled="busy || !selected.length"
@@ -196,9 +217,13 @@
               type="button"
               class="guide-secondary"
               :disabled="busy"
-              @click="selectSpeedTrials"
+              @click="selectMeasurementTrials"
             >
-              Select consistent trials
+              {{
+                kind === "stopping"
+                  ? "Select qualifying trials"
+                  : "Select consistent trials"
+              }}
             </button>
           </div>
         </div>
@@ -455,7 +480,7 @@
           v-if="
             phase === 2 &&
             !sessionId &&
-            (kind !== 'speed' || !speedProgress.complete)
+            (!powered || !measurementProgress.complete)
           "
           type="button"
           class="guide-secondary mt-2"
@@ -504,12 +529,21 @@
                 ><input
                   v-model="selected"
                   :value="trial.id"
-                  :disabled="!trial.accepted || !!sessionId || busy"
+                  :disabled="
+                    !trial.accepted ||
+                    stoppingTrialTooSlow(trial) ||
+                    !!sessionId ||
+                    busy
+                  "
                   type="checkbox"
                   class="mt-1"
                 /><span
                   ><strong>{{
-                    trial.accepted ? "Accepted" : "Repeat needed"
+                    stoppingTrialTooSlow(trial)
+                      ? "Below required starting speed"
+                      : trial.accepted
+                        ? "Accepted"
+                        : "Repeat needed"
                   }}</strong
                   ><span class="mt-1 block">{{
                     trialSummary(trial)
@@ -519,7 +553,7 @@
             </li>
           </ul>
           <button
-            v-if="kind !== 'speed'"
+            v-if="!powered"
             type="button"
             class="guide-primary mt-4"
             :disabled="busy || !!sessionId || !selected.length"
@@ -536,6 +570,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { robotApi } from "@/api";
 import { isNil } from "@/util/guards";
+import { stoppingPlan } from "@/features/calibration/stoppingPlan";
 import { speedPlan, speedStepLabel } from "@/features/calibration/speedPlan";
 import { useRobotStore } from "@/features/settings/stores";
 import type { Data } from "@/features/settings/stores/robot";
@@ -555,6 +590,7 @@ import {
   calibrationError,
   calibrationPath,
   type CalibrationStatus,
+  type Trial,
 } from "@/features/calibration/session";
 defineEmits<{ "open-section": [section: string] }>();
 const props = defineProps<{ suspended?: boolean }>();
@@ -615,15 +651,31 @@ const sessionId = ref<string | null>(null),
 const trials = computed(() =>
   (status.value?.trials ?? []).filter((t) => t.kind === kind.value),
 );
-const speedProgress = computed(() => speedPlan(trials.value));
-let initializeSpeedPlan = false;
-function selectSpeedTrials() {
-  selected.value = speedProgress.value.selectedIds;
+const stoppingProgress = computed(() =>
+  stoppingPlan(trials.value, store.data.motion_control),
+);
+const measurementProgress = computed(() =>
+  kind.value === "stopping" ? stoppingProgress.value : speedPlan(trials.value),
+);
+function stoppingTrialTooSlow(trial: Trial) {
+  return (
+    kind.value === "stopping" &&
+    trial.accepted &&
+    !stoppingProgress.value.selectedIds.includes(trial.id)
+  );
+}
+let initializeMeasurementPlan = false;
+function selectMeasurementTrials() {
+  selected.value = measurementProgress.value.selectedIds;
   error.value = "";
 }
-function setNextSpeedTrial() {
-  const next = speedProgress.value.next;
-  if (next && next.power <= (status.value?.max_power_percent ?? 20)) {
+function setNextMeasurementTrial() {
+  const next = measurementProgress.value.next;
+  if (
+    next &&
+    next.power > 0 &&
+    next.power <= (status.value?.max_power_percent ?? 20)
+  ) {
     direction.value = next.direction;
     power.value = next.power;
   }
@@ -635,9 +687,9 @@ function prepareNextTrial() {
   error.value = "";
   message.value = "";
   failedTrialId.value = null;
-  if (kind.value === "speed") {
-    selectSpeedTrials();
-    setNextSpeedTrial();
+  if (powered.value) {
+    selectMeasurementTrials();
+    setNextMeasurementTrial();
   }
   void poll();
 }
@@ -647,7 +699,7 @@ let lease: CalibrationLease | null = null,
 const reading = (value: number | null, digits: number, unit: string) =>
   value === null ? "Waiting for sensor…" : `${value.toFixed(digits)} ${unit}`;
 function choose(value: GuideKind | null) {
-  initializeSpeedPlan = value === "speed";
+  initializeMeasurementPlan = value === "speed" || value === "stopping";
   failedTrialId.value = null;
   phase.value = 0;
   kind.value = value;
@@ -690,11 +742,11 @@ async function poll() {
       !busy.value
     ) {
       status.value = result;
-      if (initializeSpeedPlan) {
-        initializeSpeedPlan = false;
-        selectSpeedTrials();
-        setNextSpeedTrial();
-        if (speedProgress.value.complete) phase.value = 2;
+      if (initializeMeasurementPlan) {
+        initializeMeasurementPlan = false;
+        selectMeasurementTrials();
+        setNextMeasurementTrial();
+        if (measurementProgress.value.complete) phase.value = 2;
       }
       const failedTrial = result.trials.find(
         (trial) => trial.id === failedTrialId.value,
@@ -810,8 +862,8 @@ async function finish() {
     phase.value = 2;
     const trial = result.trials.find((t) => t.id === id);
     if (trial?.accepted) {
-      if (kind.value === "speed") {
-        selectSpeedTrials();
+      if (powered.value) {
+        selectMeasurementTrials();
         message.value = "Trial recorded.";
       } else {
         selected.value.push(id);

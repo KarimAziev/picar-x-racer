@@ -72,6 +72,8 @@ export function speedPlan(trials: Trial[]) {
   };
 }
 
-export function speedStepLabel(step: SpeedStep): string {
+export function speedStepLabel(
+  step: Pick<SpeedStep, "direction" | "power">,
+): string {
   return `${step.direction === "forward" ? "Forward" : "Reverse"} at ${step.power}%`;
 }

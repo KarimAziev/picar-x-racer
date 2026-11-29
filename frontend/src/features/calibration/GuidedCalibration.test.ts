@@ -90,6 +90,99 @@ afterEach(() => {
   root.remove();
 });
 describe("guided calibration workflow", () => {
+  it("restores stopping results at the required speed and excludes slow accepted runs", async () => {
+    store.data.motion_control = {
+      ...store.data.motion_control,
+      max_forward_speed_mps: 0.145,
+      max_reverse_speed_mps: 0.147,
+      forward_speed_curve: [{ power_percent: 30, speed_mps: 0.145 }],
+      reverse_speed_curve: [{ power_percent: 30, speed_mps: 0.147 }],
+    };
+    const trials = [
+      ...speedTrials("forward", 20, [0.06, 0.061]),
+      ...speedTrials("reverse", 20, [0.06, 0.061]),
+      ...speedTrials("forward", 30, [0.145, 0.144, 0.136]),
+      ...speedTrials("reverse", 30, [0.145, 0.146]),
+      ...speedTrials("reverse", 40, [0.26]),
+    ].map((trial): Trial => ({
+      ...trial,
+      kind: "stopping",
+      stopping_distance_m: 0.03,
+    }));
+    get.mockResolvedValue({ ...status, max_power_percent: 50, trials });
+    button("Stopping distance").click();
+    await flush();
+    expect(root.textContent).toContain("Measurements ready to review");
+    expect(root.textContent).toContain("Forward at 30%: 2/2");
+    expect(root.textContent).toContain("Reverse at 30%: 2/2");
+    expect(
+      root.querySelectorAll('input[type="checkbox"]:checked'),
+    ).toHaveLength(5);
+    expect(
+      root.querySelector<HTMLInputElement>('input[value="forward-20-0"]')
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      root.querySelector<HTMLInputElement>('input[value="forward-30-2"]')
+        ?.disabled,
+    ).toBe(true);
+    expect(root.textContent).toContain("Below required starting speed");
+    button("Review selected trials").click();
+    await flush();
+    expect(post).toHaveBeenCalledWith("px/api/calibration/preview", {
+      trial_ids: [
+        "forward-30-0",
+        "forward-30-1",
+        "reverse-30-0",
+        "reverse-30-1",
+        "reverse-40-0",
+      ],
+    });
+    expect(
+      post.mock.calls.some(
+        ([path]) => path.endsWith("/start") || path.endsWith("/apply"),
+      ),
+    ).toBe(false);
+  });
+
+  it("sets the calibrated power and missing direction when preparing stopping trials", async () => {
+    store.data.motion_control = {
+      ...store.data.motion_control,
+      max_forward_speed_mps: 0.145,
+      max_reverse_speed_mps: 0.147,
+      forward_speed_curve: [{ power_percent: 30, speed_mps: 0.145 }],
+      reverse_speed_curve: [{ power_percent: 35, speed_mps: 0.147 }],
+    };
+    const trials = speedTrials("forward", 30, [0.145, 0.144]).map(
+      (trial): Trial => ({
+        ...trial,
+        kind: "stopping",
+        stopping_distance_m: 0.03,
+      }),
+    );
+    get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
+    button("Stopping distance").click();
+    await flush();
+    expect(root.querySelector("select")?.value).toBe("reverse");
+    expect(
+      root.querySelector<HTMLInputElement>('input[type="number"]')?.value,
+    ).toBe("35");
+    expect(root.textContent).toContain("2 successful trials remaining");
+    expect(button("Start trial").disabled).toBe(true);
+    confirmReady();
+    await flush();
+    button("Start trial").click();
+    await flush();
+    expect(post).toHaveBeenCalledWith(
+      "px/api/calibration/start",
+      expect.objectContaining({
+        kind: "stopping",
+        direction: "reverse",
+        power_percent: 35,
+      }),
+    );
+  });
+
   it("restores complete speed measurements with consistent selections for review", async () => {
     const trials = [
       ...speedTrials("forward", 20, [0.06, 0.059]),
