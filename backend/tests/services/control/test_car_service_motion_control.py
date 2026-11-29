@@ -151,6 +151,59 @@ class TestCarServiceMotionControl(unittest.IsolatedAsyncioTestCase):
         finally:
             await self.motion.stop()
 
+    async def test_manual_power_round_trips_through_measured_curves(self) -> None:
+        forward = ((20, 0.05856), (30, 0.14475))
+        reverse = ((20, 0.06097), (30, 0.14662))
+        motion = self.config.motion_control
+        self.config.motion_control = motion.model_validate(
+            {
+                **motion.model_dump(),
+                "max_forward_speed_mps": forward[-1][1],
+                "max_reverse_speed_mps": reverse[-1][1],
+                "forward_speed_curve": [
+                    {"power_percent": power, "speed_mps": speed}
+                    for power, speed in forward
+                ],
+                "reverse_speed_curve": [
+                    {"power_percent": power, "speed_mps": speed}
+                    for power, speed in reverse
+                ],
+            }
+        )
+        self.motion = MotionControlService(
+            MotionArbiter(
+                MotionLimits(forward[-1][1], reverse[-1][1], math.radians(30))
+            ),
+            HardwareController(
+                self.selectable_hardware,
+                LinearActuatorTranslator(
+                    ActuationCalibration(
+                        max_forward_speed_mps=forward[-1][1],
+                        max_reverse_speed_mps=reverse[-1][1],
+                        max_abs_steering_angle_rad=math.radians(30),
+                        forward_speed_curve=forward,
+                        reverse_speed_curve=reverse,
+                    )
+                ),
+            ),
+        )
+        self.car.motion_control_service = self.motion
+        self.car.max_speed = 30
+        await self.motion.set_mode(RobotMode.MANUAL)
+        for direction, operation in [(1, "forward"), (-1, "backward")]:
+            for power in (20, 25, 30, 100):
+                with self.subTest(direction=direction, power=power):
+                    await self.car.handle_stop()
+                    self.hardware.calls.clear()
+                    await self.car.handle_move({"direction": direction, "speed": power})
+                    self.assertEqual(self.hardware.calls, [(operation, min(power, 30))])
+            await self.car.handle_move({"direction": direction, "speed": 10})
+            self.assertEqual(self.hardware.state["speed"], 0)
+        self.car.max_speed = 100
+        for direction in (1, -1):
+            await self.car.handle_move({"direction": direction, "speed": 100})
+            self.assertEqual(self.hardware.state["speed"], 30)
+
     async def test_repeated_command_refreshes_intent_without_rewriting_hardware(
         self,
     ) -> None:

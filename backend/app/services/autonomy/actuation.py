@@ -169,6 +169,27 @@ class LinearActuatorTranslator:
     def __init__(self, calibration: ActuationCalibration) -> None:
         self.calibration = calibration
 
+    @staticmethod
+    def speed_for_power(
+        power: int,
+        physical_max: float,
+        command_max: int,
+        curve: tuple[tuple[int, float], ...] = (),
+    ) -> float:
+        """Resolve manual motor percentage within the measured speed range."""
+        power = max(0, min(power, command_max))
+        if not curve:
+            return power / command_max * physical_max
+        if power < curve[0][0]:
+            return 0.0
+        for (low_power, low_speed), (high_power, high_speed) in zip(curve, curve[1:]):
+            if power <= high_power:
+                fraction = (power - low_power) / (high_power - low_power)
+                return min(
+                    physical_max, low_speed + fraction * (high_speed - low_speed)
+                )
+        return min(physical_max, curve[-1][1])
+
     def translate(self, command: ActuatorCommand) -> HardwareMotionCommand:
         """Translate a resolved command without inventing physical calibration."""
 

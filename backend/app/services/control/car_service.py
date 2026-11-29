@@ -10,7 +10,7 @@ from app.exceptions.robot import RobotI2CBusError, RobotI2CTimeout, ServoNotFoun
 from app.schemas.robot.avoid_obstacles import AvoidState
 from app.schemas.robot.config import HardwareConfig
 from app.schemas.settings import Settings
-from app.services.autonomy.actuation import DriveDirection
+from app.services.autonomy.actuation import DriveDirection, LinearActuatorTranslator
 from app.services.autonomy.messages import MotionIntent, MotionSource, RobotMode
 from app.types.car import CarServiceBroadcastPayload, CarServiceState
 from fastapi import WebSocket
@@ -915,8 +915,20 @@ class CarService:
         )
         if physical_max is None:
             raise ValueError("Motion control speed calibration is missing")
+        curve = (
+            motion_config.forward_speed_curve
+            if direction == 1
+            else motion_config.reverse_speed_curve
+        )
         linear_speed_mps = (
-            command_speed / max_motor_command * physical_max if direction else 0.0
+            LinearActuatorTranslator.speed_for_power(
+                command_speed,
+                physical_max,
+                max_motor_command,
+                tuple((point.power_percent, point.speed_mps) for point in curve),
+            )
+            if direction
+            else 0.0
         )
         if direction == -1:
             linear_speed_mps = -linear_speed_mps
