@@ -137,6 +137,44 @@ def fit_speed(points: list[tuple[float, float]]) -> float:
     return sum((t - mean_t) * (d - mean_d) for t, d in points) / denominator
 
 
+def fit_wall(points: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """Fit forward distance against lateral position for a dominant flat wall.
+
+    Median pair slopes isolate wall returns from rays passing an edge or hitting
+    a small object. At least 80% of valid returns must support the wall within
+    4 cm. Obstacle stopping uses the complete scan independently of this fit.
+    """
+    if len(points) < 7:
+        return None
+    # Bound pairwise work for high angular resolution scans.
+    sampled = points[:: max(1, math.ceil(len(points) / 64))]
+    slopes = [
+        (x2 - x1) / (y2 - y1)
+        for i, (y1, x1) in enumerate(sampled)
+        for y2, x2 in sampled[i + 1 :]
+        if abs(y2 - y1) >= 0.02
+    ]
+    if not slopes:
+        return None
+    slope = statistics.median(slopes)
+    intercept = statistics.median(x - slope * y for y, x in points)
+    inliers = [(y, x) for y, x in points if abs(x - intercept - slope * y) < 0.04]
+    if len(inliers) < max(7, math.ceil(0.8 * len(points))):
+        return None
+    mean_y = statistics.mean(y for y, _ in inliers)
+    mean_x = statistics.mean(x for _, x in inliers)
+    spread = sum((y - mean_y) ** 2 for y, _ in inliers)
+    if spread <= 0.001:
+        return None
+    slope = sum((y - mean_y) * (x - mean_x) for y, x in inliers) / spread
+    intercept = mean_x - slope * mean_y
+    if abs(slope) >= math.tan(math.radians(8)) or any(
+        abs(x - intercept - slope * y) >= 0.04 for y, x in inliers
+    ):
+        return None
+    return slope, intercept
+
+
 class GuidedCalibrationService:
     """Collect and review measurements; apply only explicitly selected trials."""
 
@@ -203,16 +241,10 @@ class GuidedCalibrationService:
                     points.append(
                         (distance * math.sin(angle_rad), distance * math.cos(angle_rad))
                     )
-            if len(points) >= 7:
-                mean_y = statistics.mean(y for y, _ in points)
-                mean_x = statistics.mean(x for _, x in points)
-                spread = sum((y - mean_y) ** 2 for y, _ in points)
-                if spread > 0.001:
-                    slope = sum((y - mean_y) * (x - mean_x) for y, x in points) / spread
-                    intercept = mean_x - slope * mean_y
-                    residual = max(abs(x - intercept - slope * y) for y, x in points)
-                    if abs(slope) < math.tan(math.radians(8)) and residual < 0.04:
-                        wall = intercept + transform.x_m - slope * transform.y_m
+            fitted_wall = fit_wall(points)
+            if fitted_wall is not None:
+                slope, intercept = fitted_wall
+                wall = intercept + transform.x_m - slope * transform.y_m
         return Observation(
             now,
             ticks,

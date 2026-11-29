@@ -8,8 +8,8 @@
       <div>
         <h2 class="text-lg font-semibold">Measure robot motion & geometry</h2>
         <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
-          Measure body geometry, encoder distance, steering response, and sensors
-          step by step. Review each result before saving it.
+          Measure body geometry, encoder distance, steering response, and
+          sensors step by step. Review each result before saving it.
         </p>
       </div>
       <button
@@ -149,6 +149,59 @@
         :kind="kind"
       />
       <template v-else>
+        <div
+          v-if="kind === 'speed' && status"
+          class="my-4 rounded-lg border border-slate-300 p-4 dark:border-slate-600"
+          aria-label="Speed measurements"
+          aria-live="polite"
+        >
+          <h4 class="font-semibold">
+            {{
+              speedProgress.complete
+                ? "Measurements ready to review"
+                : `${speedProgress.remaining} successful trials remaining`
+            }}
+          </h4>
+          <ul class="my-3 grid gap-2 text-sm sm:grid-cols-2">
+            <li
+              v-for="step in speedProgress.steps"
+              :key="`${step.direction}-${step.power}`"
+            >
+              {{ speedStepLabel(step) }}:
+              {{ Math.min(2, step.trials.length) }}/2
+            </li>
+          </ul>
+          <p class="text-sm">
+            Each pair must agree within 10%. Consistent trials are selected for
+            review; all recorded trials stay available below.
+          </p>
+          <p v-if="speedProgress.next" class="mt-2 text-sm font-semibold">
+            Next: {{ speedStepLabel(speedProgress.next) }} —
+            {{
+              speedProgress.next.trials.length ? "repeat once" : "two trials"
+            }}. Keep the robot facing the wall for both directions.
+          </p>
+          <div v-if="!sessionId" class="mt-3 flex flex-wrap gap-3">
+            <button
+              v-if="speedProgress.complete"
+              type="button"
+              class="guide-primary"
+              :disabled="busy || !selected.length"
+              @click="preview"
+            >
+              Review selected trials
+            </button>
+            <button
+              v-if="trials.some((trial) => trial.accepted)"
+              type="button"
+              class="guide-secondary"
+              :disabled="busy"
+              @click="selectSpeedTrials"
+            >
+              Select consistent trials
+            </button>
+          </div>
+        </div>
         <button
           type="button"
           class="mb-4 text-sm underline underline-offset-4"
@@ -169,9 +222,11 @@
             }}</strong>
           </p>
           <p v-if="powered">
-            Wall distance
+            Wall distance from rear axle
             <strong class="block">{{
-              reading(status.wall_distance_m, 2, "m")
+              isNil(status.wall_distance_m)
+                ? "Waiting for a clear wall reading…"
+                : reading(status.wall_distance_m, 2, "m")
             }}</strong>
           </p>
           <p v-if="kind === 'imu_bias'">
@@ -249,7 +304,7 @@
               ></label
             >
             <label class="text-sm font-semibold"
-              >Stop boundary from rear axle (cm)<input
+              >Automatic stop distance (cm)<input
                 v-model.number="stopCm"
                 :disabled="!!sessionId"
                 type="number"
@@ -258,8 +313,9 @@
                 step="5"
                 class="measure-input"
               /><span class="mt-1 block text-xs font-normal"
-                >Must extend beyond the body in the driving direction, with room
-                to coast to a stop. Reaching it ends the trial.</span
+                >Measured from the rear axle to obstacles in the driving
+                direction. Reaching this limit cancels the trial. Release Drive
+                after at least 2 seconds, before reaching the limit.</span
               ></label
             >
             <label class="text-sm font-semibold"
@@ -396,20 +452,39 @@
           and hardware response time.
         </p>
         <button
-          v-if="phase === 2 && !sessionId"
+          v-if="
+            phase === 2 &&
+            !sessionId &&
+            (kind !== 'speed' || !speedProgress.complete)
+          "
           type="button"
           class="guide-secondary mt-2"
           :disabled="busy"
-          @click="
-            phase = 0;
-            ready = false;
-            proposal = null;
-            error = '';
-            message = '';
-          "
+          @click="prepareNextTrial"
         >
           Prepare another trial
         </button>
+        <div v-if="proposal" class="mt-4 rounded-lg border border-sky-500 p-4">
+          <h4 class="font-semibold">Measurements to save</h4>
+          <ul class="my-3 list-inside list-disc space-y-1 text-sm">
+            <li v-for="line in reviewLines(proposal)" :key="line">
+              {{ line }}
+            </li>
+          </ul>
+          <p class="mb-3 text-sm">
+            Applying saves these measurements. Restart the robot application
+            before driving. Features remain switched off until you enable them
+            in the mapping setup.
+          </p>
+          <button
+            type="button"
+            class="guide-primary"
+            :disabled="busy || !!sessionId"
+            @click="apply"
+          >
+            Apply calibration
+          </button>
+        </div>
         <div
           v-if="trials.length"
           class="mt-6 border-t border-slate-300 pt-4 dark:border-slate-600"
@@ -444,33 +519,13 @@
             </li>
           </ul>
           <button
+            v-if="kind !== 'speed'"
             type="button"
             class="guide-primary mt-4"
             :disabled="busy || !!sessionId || !selected.length"
             @click="preview"
           >
             Review selected trials
-          </button>
-        </div>
-        <div v-if="proposal" class="mt-4 rounded-lg border border-sky-500 p-4">
-          <h4 class="font-semibold">Measurements to save</h4>
-          <ul class="my-3 list-inside list-disc space-y-1 text-sm">
-            <li v-for="line in reviewLines(proposal)" :key="line">
-              {{ line }}
-            </li>
-          </ul>
-          <p class="mb-3 text-sm">
-            Applying saves these measurements. Restart the robot application
-            before driving. Features remain switched off until you enable them
-            in the mapping setup.
-          </p>
-          <button
-            type="button"
-            class="guide-primary"
-            :disabled="busy || !!sessionId"
-            @click="apply"
-          >
-            Apply calibration
           </button>
         </div>
       </template>
@@ -480,6 +535,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { robotApi } from "@/api";
+import { isNil } from "@/util/guards";
+import { speedPlan, speedStepLabel } from "@/features/calibration/speedPlan";
 import { useRobotStore } from "@/features/settings/stores";
 import type { Data } from "@/features/settings/stores/robot";
 import ManualMeasurements from "@/features/calibration/ManualMeasurements.vue";
@@ -552,17 +609,46 @@ const ready = ref(false),
   driving = ref(false),
   released = ref(false);
 const sessionId = ref<string | null>(null),
+  failedTrialId = ref<string | null>(null),
   selected = ref<string[]>([]),
   proposal = ref<Record<string, any> | null>(null);
 const trials = computed(() =>
   (status.value?.trials ?? []).filter((t) => t.kind === kind.value),
 );
+const speedProgress = computed(() => speedPlan(trials.value));
+let initializeSpeedPlan = false;
+function selectSpeedTrials() {
+  selected.value = speedProgress.value.selectedIds;
+  error.value = "";
+}
+function setNextSpeedTrial() {
+  const next = speedProgress.value.next;
+  if (next && next.power <= (status.value?.max_power_percent ?? 20)) {
+    direction.value = next.direction;
+    power.value = next.power;
+  }
+}
+function prepareNextTrial() {
+  phase.value = 0;
+  ready.value = false;
+  proposal.value = null;
+  error.value = "";
+  message.value = "";
+  failedTrialId.value = null;
+  if (kind.value === "speed") {
+    selectSpeedTrials();
+    setNextSpeedTrial();
+  }
+  void poll();
+}
 let lease: CalibrationLease | null = null,
   timer: ReturnType<typeof setInterval> | undefined,
   mounted = true;
 const reading = (value: number | null, digits: number, unit: string) =>
   value === null ? "Waiting for sensor…" : `${value.toFixed(digits)} ${unit}`;
 function choose(value: GuideKind | null) {
+  initializeSpeedPlan = value === "speed";
+  failedTrialId.value = null;
   phase.value = 0;
   kind.value = value;
   status.value = null;
@@ -602,8 +688,22 @@ async function poll() {
       kind.value === requestedKind &&
       !sessionId.value &&
       !busy.value
-    )
+    ) {
       status.value = result;
+      if (initializeSpeedPlan) {
+        initializeSpeedPlan = false;
+        selectSpeedTrials();
+        setNextSpeedTrial();
+        if (speedProgress.value.complete) phase.value = 2;
+      }
+      const failedTrial = result.trials.find(
+        (trial) => trial.id === failedTrialId.value,
+      );
+      if (failedTrial && !failedTrial.accepted) {
+        error.value = failedTrial.reason;
+        failedTrialId.value = null;
+      }
+    }
   } catch (e) {
     if (mounted && kind.value === requestedKind && !sessionId.value) {
       status.value = null;
@@ -615,7 +715,11 @@ function receive(result: CalibrationStatus) {
   if (!mounted) return;
   status.value = result;
   if (!result.active) {
-    if (sessionId.value) phase.value = 2;
+    if (sessionId.value) {
+      phase.value = 2;
+      const trial = result.trials.find((item) => item.id === sessionId.value);
+      if (trial && !trial.accepted) error.value = trial.reason;
+    }
     lease?.close();
     lease = null;
     sessionId.value = null;
@@ -624,6 +728,7 @@ function receive(result: CalibrationStatus) {
   }
 }
 async function start() {
+  failedTrialId.value = null;
   busy.value = true;
   error.value = "";
   message.value = "";
@@ -651,6 +756,8 @@ async function start() {
     steeringDegrees.value = 0;
     lease = new CalibrationLease(result.session_id, receive, (reason) => {
       error.value = reason;
+      failedTrialId.value = sessionId.value;
+      phase.value = 2;
       lease = null;
       sessionId.value = null;
       driving.value = false;
@@ -703,16 +810,24 @@ async function finish() {
     phase.value = 2;
     const trial = result.trials.find((t) => t.id === id);
     if (trial?.accepted) {
-      selected.value.push(id);
-      message.value = trial.reason;
+      if (kind.value === "speed") {
+        selectSpeedTrials();
+        message.value = "Trial recorded.";
+      } else {
+        selected.value.push(id);
+        message.value = trial.reason;
+      }
     } else error.value = trial?.reason ?? "The trial could not be recorded.";
   } catch (e) {
     error.value = calibrationError(e);
     void robotApi.post(`${calibrationPath}/${id}/cancel`).catch(() => {});
+    failedTrialId.value = id;
+    phase.value = 2;
     sessionId.value = null;
   } finally {
     busy.value = false;
     ready.value = false;
+    if (failedTrialId.value) void poll();
   }
 }
 async function cancel() {

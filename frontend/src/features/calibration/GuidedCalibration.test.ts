@@ -3,6 +3,7 @@ import { createApp, h, ref, nextTick, toRaw, type App } from "vue";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GuidedCalibration from "@/features/calibration/GuidedCalibration.vue";
+import type { Trial } from "@/features/calibration/session";
 import { useRobotStore } from "@/features/settings/stores";
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@/api", () => ({ robotApi: { get, post } }));
@@ -34,6 +35,35 @@ function button(text: string) {
   if (!result) throw new Error(`Button not found: ${text}`);
   return result;
 }
+function speedTrials(
+  direction: Trial["direction"],
+  power: number,
+  speeds: number[],
+): Trial[] {
+  return speeds.map((speed, index) => ({
+    id: `${direction}-${power}-${index}`,
+    kind: "speed",
+    accepted: true,
+    reason: "Steady speed measured. Repeat this power level before applying.",
+    direction,
+    power_percent: power,
+    mean_speed_mps: speed,
+    duration_s: 4,
+    distance_m: null,
+    minimum_speed_mps: speed,
+    maximum_speed_mps: speed,
+    distance_per_tick_m: null,
+    gyro_bias_radps: null,
+    sensor_angle_deg: null,
+    steering_degrees: null,
+    stopping_distance_m: null,
+  }));
+}
+function confirmReady() {
+  const ready = root.querySelector<HTMLInputElement>("label.my-4 input")!;
+  ready.checked = true;
+  ready.dispatchEvent(new Event("change"));
+}
 beforeEach(() => {
   get.mockReset();
   post.mockReset();
@@ -60,6 +90,206 @@ afterEach(() => {
   root.remove();
 });
 describe("guided calibration workflow", () => {
+  it("restores complete speed measurements with consistent selections for review", async () => {
+    const trials = [
+      ...speedTrials("forward", 20, [0.06, 0.059]),
+      ...speedTrials("reverse", 20, [0.061, 0.062, 0.09]),
+      ...speedTrials("forward", 30, [0.14, 0.145]),
+      ...speedTrials("reverse", 30, [0.141, 0.152]),
+    ];
+    get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
+    button("Driving speed").click();
+    await flush();
+    expect(root.textContent).toContain("Measurements ready to review");
+    expect(root.querySelector('[aria-current="step"]')?.textContent).toContain(
+      "Review",
+    );
+    expect(
+      root.querySelector<HTMLInputElement>('input[value="reverse-20-2"]')
+        ?.checked,
+    ).toBe(false);
+    expect(
+      root.querySelectorAll('input[type="checkbox"]:checked'),
+    ).toHaveLength(8);
+    button("Review selected trials").click();
+    await flush();
+    expect(post).toHaveBeenCalledWith("px/api/calibration/preview", {
+      trial_ids: expect.arrayContaining(
+        trials
+          .filter((trial) => trial.id !== "reverse-20-2")
+          .map((trial) => trial.id),
+      ),
+    });
+    expect(
+      post.mock.calls.some(
+        ([path]) => path.endsWith("/start") || path.endsWith("/apply"),
+      ),
+    ).toBe(false);
+  });
+
+  it("prepares the next direction and power after recording a completed pair", async () => {
+    const existing = [
+      ...speedTrials("forward", 20, [0.06, 0.059]),
+      ...speedTrials("reverse", 20, [0.061]),
+    ];
+    const recorded = { ...existing[2], id: "owned", mean_speed_mps: 0.062 };
+    get.mockResolvedValue({
+      ...status,
+      max_power_percent: 30,
+      trials: existing,
+    });
+    post.mockImplementation(async (path: string) =>
+      path.endsWith("/finish")
+        ? { ...status, max_power_percent: 30, trials: [...existing, recorded] }
+        : {
+            ...status,
+            max_power_percent: 30,
+            active: true,
+            session_id: "owned",
+            trials: existing,
+          },
+    );
+    button("Driving speed").click();
+    await flush();
+    expect(root.querySelector("select")?.value).toBe("reverse");
+    confirmReady();
+    await flush();
+    button("Start trial").click();
+    await flush();
+    expect(post).toHaveBeenCalledWith(
+      "px/api/calibration/start",
+      expect.objectContaining({ direction: "reverse", power_percent: 20 }),
+    );
+    button("Hold to drive").dispatchEvent(
+      new KeyboardEvent("keydown", { key: " ", bubbles: true }),
+    );
+    await flush();
+    button("Release to stop").dispatchEvent(
+      new KeyboardEvent("keyup", { key: " ", bubbles: true }),
+    );
+    await flush();
+    button("Record trial").click();
+    await flush();
+    expect(root.textContent).not.toContain(
+      "Repeat this power level before applying",
+    );
+    get.mockResolvedValue({
+      ...status,
+      max_power_percent: 30,
+      trials: [...existing, recorded],
+    });
+    button("Prepare another trial").click();
+    await flush();
+    expect(root.querySelector("select")?.value).toBe("forward");
+    expect(
+      root.querySelector<HTMLInputElement>('input[type="number"]')?.value,
+    ).toBe("30");
+    expect(button("Start trial").disabled).toBe(true);
+    expect(root.textContent).toContain("4 successful trials remaining");
+    confirmReady();
+    await flush();
+    button("Start trial").click();
+    await flush();
+    expect(post).toHaveBeenLastCalledWith(
+      "px/api/calibration/owned/heartbeat",
+      expect.objectContaining({ drive: false }),
+    );
+    expect(post).toHaveBeenCalledWith(
+      "px/api/calibration/start",
+      expect.objectContaining({ direction: "forward", power_percent: 30 }),
+    );
+  });
+
+  it("allows manual selection and can restore consistent trials", async () => {
+    const trials = [
+      ...speedTrials("forward", 20, [0.06, 0.059]),
+      ...speedTrials("reverse", 20, [0.061, 0.062, 0.09]),
+      ...speedTrials("forward", 30, [0.14, 0.145]),
+      ...speedTrials("reverse", 30, [0.141, 0.152]),
+    ];
+    get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
+    button("Driving speed").click();
+    await flush();
+    const outlier = root.querySelector<HTMLInputElement>(
+      'input[value="reverse-20-2"]',
+    )!;
+    outlier.checked = true;
+    outlier.dispatchEvent(new Event("change"));
+    await flush();
+    button("Review selected trials").click();
+    await flush();
+    expect(post).toHaveBeenCalledWith("px/api/calibration/preview", {
+      trial_ids: expect.arrayContaining(["reverse-20-2"]),
+    });
+    button("Select consistent trials").click();
+    await flush();
+    expect(outlier.checked).toBe(false);
+  });
+
+  it("recovers an ended trial with its recorded reason and preserves accepted selections", async () => {
+    const accepted: Trial = {
+      id: "accepted",
+      kind: "speed",
+      accepted: true,
+      reason: "Steady speed measured.",
+      direction: "forward",
+      power_percent: 20,
+      duration_s: 4,
+      distance_m: 0.12,
+      mean_speed_mps: 0.06,
+      minimum_speed_mps: 0.055,
+      maximum_speed_mps: 0.065,
+      distance_per_tick_m: null,
+      gyro_bias_radps: null,
+      sensor_angle_deg: null,
+      steering_degrees: null,
+      stopping_distance_m: 0,
+    };
+    get.mockResolvedValue({ ...status, trials: [accepted] });
+    button("Driving speed").click();
+    await flush();
+    const selection = root.querySelector<HTMLInputElement>(
+      'input[value="accepted"]',
+    )!;
+    selection.checked = true;
+    selection.dispatchEvent(new Event("change"));
+    const ready = root.querySelector<HTMLInputElement>("label.my-4 input")!;
+    ready.checked = true;
+    ready.dispatchEvent(new Event("change"));
+    await flush();
+    button("Start trial").click();
+    await flush();
+    const reason =
+      "Face a broad, flat wall with the wheels straight. Wait for a stable LiDAR distance.";
+    get.mockResolvedValue({
+      ...status,
+      trials: [accepted, { ...accepted, id: "owned", accepted: false, reason }],
+    });
+    post.mockRejectedValue({
+      response: {
+        data: {
+          detail: "This calibration session has ended. Start a new trial.",
+        },
+      },
+    });
+    button("Hold to drive").dispatchEvent(
+      new KeyboardEvent("keydown", { key: " ", bubbles: true }),
+    );
+    await flush();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain(reason);
+    expect(root.querySelector('[aria-current="step"]')?.textContent).toContain(
+      "Review",
+    );
+    expect(
+      root.querySelector<HTMLInputElement>('input[value="accepted"]')?.checked,
+    ).toBe(true);
+    button("Prepare another trial").click();
+    await flush();
+    expect(button("Start trial").disabled).toBe(true);
+    expect(
+      root.querySelector<HTMLInputElement>('input[value="accepted"]')?.checked,
+    ).toBe(true);
+  });
   it("shows saved completion on cards and updates the accessible progress count", async () => {
     expect(
       root.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow"),

@@ -73,7 +73,7 @@ export const guides: {
     steps: [
       "Complete Body measurements and Straighten the wheels first. Check that the LiDAR and drive encoders are reporting readings, and that the drive motor and steering servo are enabled in Advanced settings. Position the robot facing a broad, flat wall, with a clear driving path between the robot and the wall.",
       "Hold Drive for at least 2 seconds while the wheels stay straight, then release to stop. Wait one second before recording. Stop well before the boundary. For reverse trials, keep facing the wall and clear the space behind the robot too.",
-      "Compare the accepted trials below. Repeat twice at each power level, at two or more levels in both directions. Start low; successful trials unlock steps of up to 10% power. Review the selected trials to see the speeds that will be saved.",
+      "Follow the measurement checklist below. Preparing another trial selects the next direction and power. When all four pairs are complete, review the measured speeds and apply the calibration.",
     ],
   },
   {

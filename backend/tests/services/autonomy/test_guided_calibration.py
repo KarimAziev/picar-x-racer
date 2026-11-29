@@ -376,6 +376,54 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
         self.now += 0.4
         self.assertIsNone(self.service.observation(self.config).wall_m)
 
+    async def test_wall_fit_accepts_wall_with_distant_edge_returns(self):
+        self.config.localization_sensors.lidar.transform.x_m = 0.08779
+        self.publish(distance=0.95)
+        scan = self.bus.latest(LIDAR_SCAN)
+        assert scan is not None
+        ranges = list(scan.ranges_m)
+        for angle in (-17, -16, -15):
+            ranges[180 + angle] = 3.7
+        ranges[180 - 18] = math.inf
+        self.bus.publish(
+            LIDAR_SCAN, scan.model_copy(update={"ranges_m": tuple(ranges)})
+        )
+        self.assertAlmostEqual(
+            self.service.observation(self.config).wall_m or 0, 1.03779
+        )
+        self.assertEqual(self.service.status("speed").blockers, [])
+
+    async def test_wall_fit_rejects_split_surfaces_and_sparse_returns(self):
+        scan = self.bus.latest(LIDAR_SCAN)
+        assert scan is not None
+        for sparse in (False, True):
+            with self.subTest(sparse=sparse):
+                ranges = tuple(
+                    (
+                        (math.inf if abs(angle) > 2 else 1.0)
+                        if sparse
+                        else (1.0 if angle < 0 else 2.0)
+                        / max(math.cos(math.radians(angle)), 0.1)
+                    )
+                    for angle in range(-180, 180)
+                )
+                self.bus.publish(
+                    LIDAR_SCAN, scan.model_copy(update={"ranges_m": ranges})
+                )
+                self.assertIsNone(self.service.observation(self.config).wall_m)
+
+    async def test_wall_fit_keeps_close_obstacle_in_driving_stop_check(self):
+        scan = self.bus.latest(LIDAR_SCAN)
+        assert scan is not None
+        ranges = list(scan.ranges_m)
+        ranges[180] = 0.4
+        self.bus.publish(
+            LIDAR_SCAN, scan.model_copy(update={"ranges_m": tuple(ranges)})
+        )
+        self.assertAlmostEqual(self.service.observation(self.config).wall_m or 0, 3)
+        with self.assertRaisesRegex(CalibrationError, "stopping boundary"):
+            self.service._check_drive(self.session("speed"))
+
     def test_distance_measurement_and_repeatability(self):
         session = self.session()
         session.observations = [observation(10, 0), observation(11, 1000)]
