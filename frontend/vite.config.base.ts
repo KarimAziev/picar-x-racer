@@ -23,5 +23,15 @@ export const baseConfig = {
   },
   build: {
     assetsDir: "assets",
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("/node_modules/three/build/")) {
+            return "three";
+          }
+        },
+      },
+    },
   },
 } satisfies UserConfig;
