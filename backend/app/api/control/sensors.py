@@ -3,7 +3,7 @@
 import asyncio
 from typing import Annotated, Optional
 
-from app.api import robot_deps
+from app.api import robot_deps, runtime_deps
 from app.core.px_logger import Logger
 from app.managers.file_management.json_data_manager import JsonDataManager
 from app.schemas.robot.config import HardwareConfig
@@ -29,7 +29,6 @@ from fastapi import (
     Depends,
     HTTPException,
     Query,
-    Request,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -46,10 +45,13 @@ _log = Logger(__name__)
     summary="Retrieve LiDAR, IMU, drive encoder, and steering sensor diagnostics",
 )
 def get_localization_sensor_status(
-    request: Request,
+    steering: Annotated[
+        Optional[SteeringFeedbackService],
+        Depends(runtime_deps.get_steering_feedback_service),
+    ],
     sensor_service: Annotated[
         LocalizationSensorService,
-        Depends(robot_deps.get_localization_sensor_service),
+        Depends(runtime_deps.get_localization_sensor_service),
     ],
     config_manager: Annotated[JsonDataManager, Depends(robot_deps.get_config_manager)],
 ) -> LocalizationSensorStatus:
@@ -58,7 +60,6 @@ def get_localization_sensor_status(
         config.localization_sensors.steering.enabled
         and not config.coherent_simulation.enabled
     )
-    steering = getattr(request.app.state, "steering_feedback_service", None)
     if enabled and isinstance(steering, SteeringFeedbackService):
         steering_status = steering.status
     else:
@@ -66,9 +67,7 @@ def get_localization_sensor_status(
             sensor="steering",
             enabled=enabled,
             running=False,
-            error=(
-                "Restart the backend to start steering acquisition" if enabled else None
-            ),
+            error=("Steering acquisition is unavailable" if enabled else None),
         )
     return LocalizationSensorStatus(
         sensors=(*sensor_service.status.sensors, steering_status)
@@ -83,7 +82,7 @@ def get_localization_sensor_status(
 async def restart_lidar(
     sensor_service: Annotated[
         LocalizationSensorService,
-        Depends(robot_deps.get_localization_sensor_service),
+        Depends(runtime_deps.get_localization_sensor_service),
     ],
     config_manager: Annotated[JsonDataManager, Depends(robot_deps.get_config_manager)],
 ) -> SensorPublisherStatus:
@@ -118,15 +117,15 @@ def get_current_local_map(
 
 MappingServiceDependency = Annotated[
     Optional[LocalMappingService],
-    Depends(robot_deps.get_local_mapping_service),
+    Depends(runtime_deps.get_local_mapping_service),
 ]
 NavigationExecutionDependency = Annotated[
     Optional[NavigationExecutionService],
-    Depends(robot_deps.get_navigation_execution_service),
+    Depends(runtime_deps.get_navigation_execution_service),
 ]
 NavigationMissionDependency = Annotated[
     NavigationMissionService,
-    Depends(robot_deps.get_navigation_mission_service),
+    Depends(runtime_deps.get_navigation_mission_service),
 ]
 
 

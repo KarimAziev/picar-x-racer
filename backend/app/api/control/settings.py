@@ -3,9 +3,10 @@ Endpoints with robot-specific settings and calibration.
 """
 
 import asyncio
-from typing import Annotated, Any, Dict, Optional
+from typing import Annotated, Any, Dict
 
-from app.api import robot_deps
+from app.api import robot_deps, runtime_deps
+from app.api.robot_runtime import RobotRuntime
 from app.core.px_logger import Logger
 from app.exceptions.settings import InvalidSettings, UnchangedSettings
 from app.managers.file_management.json_data_manager import JsonDataManager
@@ -16,281 +17,14 @@ from app.schemas.robot.calibration import CalibrationConfig
 from app.schemas.robot.calibration_progress import ManualCalibrationStep
 from app.schemas.robot.config import HardwareConfig, PartialHardwareConfig
 from app.services.connection_service import ConnectionService
-from app.services.autonomy import (
-    AckermannOdometryService,
-    CoherentSimulationSupervisor,
-    LidarSafetyService,
-    LocalizationSensorService,
-    LocalMappingService,
-    MotionControlService,
-    KnownWorldScanMatcherSupervisor,
-    PoseEstimatorSupervisor,
-    SteeringFeedbackService,
-    TopicBus,
-)
+
 from app.services.control.settings_service import SettingsService
 from app.util.doc_util import build_response_description
-from fastapi import APIRouter, Depends, HTTPException, Request
-from robot_hat.i2c.smbus_manager import SMBusManager
+from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter()
 
 _log = Logger(name=__name__)
-
-
-async def _reload_autonomy_runtime(
-    previous: HardwareConfig,
-    current: HardwareConfig,
-    sensor_service: LocalizationSensorService,
-    topic_bus: TopicBus,
-    smbus_manager: SMBusManager,
-    steering_feedback_service: Optional[SteeringFeedbackService],
-    odometry_service: Optional[AckermannOdometryService],
-    motion_control_service: Optional[MotionControlService],
-    lidar_safety_service: Optional[LidarSafetyService],
-    local_mapping_service: Optional[LocalMappingService],
-    simulation_supervisor: CoherentSimulationSupervisor,
-    pose_estimator_supervisor: Optional[PoseEstimatorSupervisor] = None,
-    scan_matcher_supervisor: Optional[KnownWorldScanMatcherSupervisor] = None,
-) -> None:
-    previous_simulation = previous.coherent_simulation.enabled
-    current_simulation = current.coherent_simulation.enabled
-    simulation_changed = (
-        previous.coherent_simulation != current.coherent_simulation
-        or previous.ackermann_odometry != current.ackermann_odometry
-        or (
-            (previous_simulation or current_simulation)
-            and previous.localization_sensors.lidar
-            != current.localization_sensors.lidar
-        )
-    )
-    encoder_changed = (
-        previous.localization_sensors.encoder != current.localization_sensors.encoder
-    )
-    lidar_geometry_changed = (
-        previous.localization_sensors.lidar.transform
-        != current.localization_sensors.lidar.transform
-    )
-    if previous_simulation and simulation_changed:
-        await simulation_supervisor.reconfigure(None)
-
-    if current_simulation and not previous_simulation:
-        if motion_control_service is None:
-            raise RuntimeError("coherent simulation requires running motion control")
-        await motion_control_service.set_simulation_enabled(True)
-
-    if (
-        previous.localization_sensors != current.localization_sensors
-        or previous_simulation != current_simulation
-    ):
-        replacement = robot_deps.build_localization_sensor_service(
-            current,
-            topic_bus,
-            smbus_manager,
-        )
-        await sensor_service.reconfigure_from(replacement)
-
-    previous_steering = previous.localization_sensors.steering
-    current_steering = current.localization_sensors.steering
-    if steering_feedback_service is not None:
-        if current_simulation or not current_steering.enabled:
-            await steering_feedback_service.stop()
-        elif previous_steering != current_steering or previous_simulation:
-            replacement_steering = robot_deps.build_steering_feedback_service(
-                current,
-                smbus_manager,
-                topic_bus=topic_bus,
-            )
-            if replacement_steering is not None:
-                await steering_feedback_service.reconfigure_from(replacement_steering)
-                if not steering_feedback_service.running:
-                    await steering_feedback_service.start()
-
-    if (
-        (
-            previous.ackermann_odometry != current.ackermann_odometry
-            or encoder_changed
-            or previous_simulation != current_simulation
-            or simulation_changed
-        )
-        and current.ackermann_odometry.enabled
-        and odometry_service is not None
-    ):
-        estimator = robot_deps.build_odometry_estimator(current)
-        odometry_service.reconfigure(estimator.config)
-
-    pose_estimation_changed = (
-        previous.pose_estimation.model_dump(
-            exclude={"simulation_scan_matching", "occupancy_map_scan_matching"}
-        )
-        != current.pose_estimation.model_dump(
-            exclude={"simulation_scan_matching", "occupancy_map_scan_matching"}
-        )
-        or previous.ackermann_odometry != current.ackermann_odometry
-        or previous_simulation != current_simulation
-    )
-    if pose_estimation_changed and pose_estimator_supervisor is not None:
-        replacement_pose_estimator = robot_deps.build_pose_estimator_supervisor(
-            current,
-            topic_bus,
-        )
-        await pose_estimator_supervisor.reconfigure_from(replacement_pose_estimator)
-
-    scan_matching_changed = (
-        previous.pose_estimation.occupancy_map_scan_matching
-        != current.pose_estimation.occupancy_map_scan_matching
-        or previous.pose_estimation.enabled != current.pose_estimation.enabled
-        or previous.pose_estimation.simulation_scan_matching
-        != current.pose_estimation.simulation_scan_matching
-        or previous.coherent_simulation != current.coherent_simulation
-        or previous.localization_sensors.lidar != current.localization_sensors.lidar
-    )
-    if scan_matching_changed and scan_matcher_supervisor is not None:
-        replacement_scan_matcher = robot_deps.build_known_world_scan_matcher_supervisor(
-            current, topic_bus
-        )
-        await scan_matcher_supervisor.reconfigure_from(replacement_scan_matcher)
-
-    if (
-        (previous.lidar_safety != current.lidar_safety or lidar_geometry_changed)
-        and previous.lidar_safety.enabled
-        and current.lidar_safety.enabled
-        and lidar_safety_service is not None
-    ):
-        replacement_safety = robot_deps.build_lidar_safety_service(
-            current,
-            topic_bus,
-            motion_control_service,
-        )
-        if replacement_safety is not None:
-            lidar_safety_service.reconfigure_from(replacement_safety)
-
-    if (
-        (
-            previous.local_mapping != current.local_mapping
-            or previous.ackermann_odometry != current.ackermann_odometry
-            or encoder_changed
-            or lidar_geometry_changed
-            or previous_steering != current_steering
-            or previous_simulation != current_simulation
-            or simulation_changed
-            or pose_estimation_changed
-        )
-        and previous.local_mapping.enabled
-        and current.local_mapping.enabled
-        and local_mapping_service is not None
-    ):
-        replacement_mapping = robot_deps.build_local_mapping_service(
-            current,
-            topic_bus,
-        )
-        if replacement_mapping is not None:
-            await local_mapping_service.reconfigure_from(replacement_mapping)
-
-    if simulation_changed and current_simulation:
-        replacement_simulation = robot_deps.build_coherent_simulation_supervisor(
-            current,
-            topic_bus,
-        )
-        await simulation_supervisor.reconfigure_from(replacement_simulation)
-
-    if previous_simulation and not current_simulation:
-        if motion_control_service is None:
-            raise RuntimeError("coherent simulation requires running motion control")
-        await motion_control_service.set_simulation_enabled(False)
-
-
-def _preflight_simulation_transition(
-    request: Request,
-    previous: HardwareConfig,
-    current: HardwareConfig,
-) -> None:
-    """Reject a hot enable before persistence when prerequisites were not started."""
-
-    if previous.coherent_simulation.enabled or not current.coherent_simulation.enabled:
-        return
-    state = request.app.state
-    if not isinstance(
-        getattr(state, "motion_control_service", None), MotionControlService
-    ) or not isinstance(
-        getattr(state, "odometry_service", None), AckermannOdometryService
-    ):
-        raise InvalidSettings(
-            "Enable motion control and Ackermann odometry, restart the backend once, "
-            "and then enable coherent simulation. Their stable runtime services were "
-            "not created by this process."
-        )
-    if not isinstance(
-        getattr(state, "coherent_simulation_supervisor", None),
-        CoherentSimulationSupervisor,
-    ):
-        raise InvalidSettings("coherent simulation runtime is unavailable")
-
-
-def _preflight_pose_estimation_transition(
-    request: Request,
-    previous: HardwareConfig,
-    current: HardwareConfig,
-) -> None:
-    """Reject a hot enable when the process lacks its stable dependencies."""
-
-    if previous.pose_estimation.enabled or not current.pose_estimation.enabled:
-        return
-    state = request.app.state
-    if not isinstance(
-        getattr(state, "odometry_service", None), AckermannOdometryService
-    ):
-        raise InvalidSettings(
-            "Enable Ackermann odometry and restart the backend once before enabling "
-            "pose estimation. Its odometry runtime was not created by this process."
-        )
-    if not isinstance(
-        getattr(state, "pose_estimator_supervisor", None), PoseEstimatorSupervisor
-    ):
-        raise InvalidSettings("pose estimation runtime is unavailable")
-
-
-async def _reload_running_autonomy_from_app(
-    request: Request,
-    previous: HardwareConfig,
-    current: HardwareConfig,
-) -> None:
-    """Apply settings to the exact service instances owned by app lifespan."""
-
-    state = request.app.state
-    sensor_service = getattr(state, "localization_sensor_service", None)
-    topic_bus = getattr(state, "robot_topic_bus", None)
-    smbus_manager = getattr(state, "robot_smbus_manager", None)
-    simulation_supervisor = getattr(
-        state,
-        "coherent_simulation_supervisor",
-        None,
-    )
-    if (
-        not isinstance(sensor_service, LocalizationSensorService)
-        or not isinstance(topic_bus, TopicBus)
-        or not isinstance(smbus_manager, SMBusManager)
-        or not isinstance(
-            simulation_supervisor,
-            CoherentSimulationSupervisor,
-        )
-    ):
-        return
-    await _reload_autonomy_runtime(
-        previous,
-        current,
-        sensor_service,
-        topic_bus,
-        smbus_manager,
-        getattr(state, "steering_feedback_service", None),
-        getattr(state, "odometry_service", None),
-        getattr(state, "motion_control_service", None),
-        getattr(state, "lidar_safety_service", None),
-        getattr(state, "local_mapping_service", None),
-        simulation_supervisor,
-        getattr(state, "pose_estimator_supervisor", None),
-        getattr(state, "known_world_scan_matcher_supervisor", None),
-    )
 
 
 @router.get(
@@ -345,11 +79,8 @@ def get_config_settings(
     ),
 )
 async def update_settings(
-    request: Request,
+    runtime: Annotated[RobotRuntime, Depends(runtime_deps.get_runtime)],
     settings: HardwareConfig,
-    settings_service: Annotated[
-        "SettingsService", Depends(robot_deps.get_robot_settings_service)
-    ],
     connection_manager: Annotated[
         "ConnectionService", Depends(robot_deps.get_connection_manager)
     ],
@@ -358,16 +89,8 @@ async def update_settings(
     Update robot settings.
     """
     _log.info("Saving robot hardware settings")
-    previous = getattr(settings_service, "saved_settings", None)
-    if isinstance(previous, HardwareConfig):
-        previous = previous.model_copy(deep=True)
     try:
-        if isinstance(previous, HardwareConfig):
-            _preflight_simulation_transition(request, previous, settings)
-            _preflight_pose_estimation_transition(request, previous, settings)
-        data = await asyncio.to_thread(settings_service.save_settings, settings)
-        if isinstance(previous, HardwareConfig):
-            await _reload_running_autonomy_from_app(request, previous, data)
+        data = await runtime.save(settings)
     except (UnchangedSettings, InvalidSettings) as err:
         err_msg = str(err)
         _log.error(err_msg)
@@ -392,11 +115,8 @@ async def update_settings(
     ),
 )
 async def merge_partial_settings(
-    request: Request,
+    runtime: Annotated[RobotRuntime, Depends(runtime_deps.get_runtime)],
     settings: PartialHardwareConfig,
-    settings_service: Annotated[
-        "SettingsService", Depends(robot_deps.get_robot_settings_service)
-    ],
     connection_manager: Annotated[
         "ConnectionService", Depends(robot_deps.get_connection_manager)
     ],
@@ -406,28 +126,10 @@ async def merge_partial_settings(
     Merge partial robot settings with saved configuration.
     """
     _log.info("Saving partial robot hardware settings")
-    previous = getattr(settings_service, "saved_settings", None)
-    if isinstance(previous, HardwareConfig):
-        previous = previous.model_copy(deep=True)
-
     try:
-        candidate = settings_service.build_merged_settings(settings)
-        if isinstance(previous, HardwareConfig):
-            _preflight_simulation_transition(request, previous, candidate)
-            _preflight_pose_estimation_transition(request, previous, candidate)
-        if calibration_step is None:
-            partial_settings = await asyncio.to_thread(
-                settings_service.merge_settings, settings
-            )
-        else:
-            partial_settings = await asyncio.to_thread(
-                settings_service.merge_settings,
-                settings,
-                calibration_step=calibration_step,
-            )
-        current = getattr(settings_service, "saved_settings", None)
-        if isinstance(previous, HardwareConfig) and isinstance(current, HardwareConfig):
-            await _reload_running_autonomy_from_app(request, previous, current)
+        partial_settings = await runtime.merge(
+            settings, calibration_step=calibration_step
+        )
     except (UnchangedSettings, InvalidSettings) as err:
         err_msg = str(err)
         _log.error(err_msg)

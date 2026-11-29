@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from robot_hat.i2c.smbus_manager import SMBusManager
 
-from app.api import robot_deps
+from app.api import robot_deps, runtime_deps
 from app.api.control.sensors import router
 from app.managers.file_management.json_data_manager import JsonDataManager
 from app.schemas.robot.config import HardwareConfig
@@ -43,7 +43,6 @@ class SteeringTelemetryApiTests(unittest.TestCase):
 
         @asynccontextmanager
         async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-            app.state.steering_feedback_service = service
             subscription = bus.subscribe(STEERING_POSITION)
             await service.start()
             await asyncio.wait_for(subscription.get(), timeout=1)
@@ -56,8 +55,11 @@ class SteeringTelemetryApiTests(unittest.TestCase):
 
         app = FastAPI(lifespan=lifespan)
         app.include_router(router)
+        app.dependency_overrides[runtime_deps.get_steering_feedback_service] = (
+            lambda: service
+        )
         app.dependency_overrides[robot_deps.get_config_manager] = lambda: manager
-        app.dependency_overrides[robot_deps.get_localization_sensor_service] = (
+        app.dependency_overrides[runtime_deps.get_localization_sensor_service] = (
             lambda: sensors
         )
         app.dependency_overrides[robot_deps.get_robot_topic_bus] = lambda: bus

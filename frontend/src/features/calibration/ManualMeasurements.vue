@@ -106,7 +106,7 @@
         </li>
       </ul>
       <p class="mt-2 text-sm">
-        Save these values, then restart the robot application before driving.
+        Save these values to apply them.
         <span v-if="kind === 'mounting'">
           Enable the sensor in Advanced settings when you are ready to use it.
         </span>
@@ -117,8 +117,7 @@
       role="status"
       class="text-emerald-600 dark:text-emerald-300"
     >
-      Measurements saved. Restart the robot application before driving with
-      them.
+      Measurements applied.
     </p>
     <div class="flex gap-3">
       <button

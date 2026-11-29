@@ -12,7 +12,7 @@ class AckermannOdometryConfig(BaseModel):
 
     enabled: EnabledField = Field(
         default=False,
-        description="Track movement from wheel turns and steering angle. First enable Motion control and Drive encoders under Localization sensors, then fill in the wheel measurements. Restart the backend after enabling.",
+        description="Track movement from wheel turns and steering angle. First enable Motion control and Drive encoders under Localization sensors, then fill in the wheel measurements.",
     )
     wheelbase_m: Annotated[
         Optional[float],

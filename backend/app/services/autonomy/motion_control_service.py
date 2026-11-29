@@ -64,7 +64,7 @@ class MotionControlService:
         self._steering_state_sequence = 0
         self._autonomy_owner: Optional[str] = None
         self.calibration_active = False
-        self.calibration_restart_required = False
+        self.settings_paused = False
 
     @property
     def mode(self) -> RobotMode:
@@ -133,6 +133,11 @@ class MotionControlService:
         if self._autonomy_owner == owner:
             self._autonomy_owner = None
 
+    def invalidate_intents(self, minimum_generation: int = 0) -> None:
+        """Keep commands from a previous configuration out of this runtime."""
+        self._mode_generation = max(self._mode_generation + 1, minimum_generation)
+        self._arbiter.clear()
+
     def submit(self, intent: MotionIntent) -> IntentSubmissionResult:
         """Submit against the current mode and its anti-replay generation."""
 
@@ -154,13 +159,11 @@ class MotionControlService:
     async def set_mode(self, mode: RobotMode) -> ArbitrationResult:
         """Invalidate old intents and apply the new mode's safe output immediately."""
 
-        if self.calibration_restart_required and mode not in {
+        if self.settings_paused and mode not in {
             RobotMode.DISARMED,
             RobotMode.ESTOP,
         }:
-            raise ModeTransitionError(
-                "Restart the robot application to load the measured speed calibration before driving."
-            )
+            raise ModeTransitionError("Robot settings are being applied.")
         if self.calibration_active and mode not in {
             RobotMode.DISARMED,
             RobotMode.ESTOP,

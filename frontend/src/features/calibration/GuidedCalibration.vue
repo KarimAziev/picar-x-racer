@@ -535,8 +535,7 @@
             </li>
           </ul>
           <p class="mb-3 text-sm">
-            Accept to save these measurements. Restart the robot application
-            before driving with them.
+            Accept to apply these measurements.
           </p>
           <button
             type="button"
@@ -1054,7 +1053,7 @@ async function apply() {
     selected.value = [];
     saved.value = true;
     message.value =
-      "Calibration saved. Restart the robot application before driving with these measurements.";
+      "Calibration applied.";
   } catch (e) {
     error.value = calibrationError(e);
   } finally {

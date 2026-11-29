@@ -8,7 +8,7 @@ distance sensing, etc.) that are part of the robot application.
 
 from typing import TYPE_CHECKING, Annotated, Optional
 
-from app.api import robot_deps
+from app.api import robot_deps, runtime_deps
 from app.core.px_logger import Logger
 from app.schemas.system import ShutdownResponse
 from app.services.sensors.led_service import LEDService
@@ -45,15 +45,15 @@ async def shutdown(
     led_service: Annotated["LEDService", Depends(robot_deps.get_led_service)],
     sensor_service: Annotated[
         "LocalizationSensorService",
-        Depends(robot_deps.get_localization_sensor_service),
+        Depends(runtime_deps.get_localization_sensor_service),
     ],
     lidar_safety_service: Annotated[
         Optional["LidarSafetyService"],
-        Depends(robot_deps.get_lidar_safety_service),
+        Depends(runtime_deps.get_lidar_safety_service),
     ],
     local_mapping_service: Annotated[
         Optional["LocalMappingService"],
-        Depends(robot_deps.get_local_mapping_service),
+        Depends(runtime_deps.get_local_mapping_service),
     ],
 ):
     """

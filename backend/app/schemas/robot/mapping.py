@@ -10,7 +10,7 @@ class LocalMappingConfig(BaseModel):
 
     enabled: EnabledField = Field(
         default=False,
-        description="Build the map while you drive. Requires Motion control, LiDAR, and Ackermann odometry. Save and restart the backend after enabling; then start a mapping session in Autonomy.",
+        description="Build the map while you drive. Requires Motion control, LiDAR, and Ackermann odometry. Save, then start a mapping session in Autonomy.",
     )
     width_m: Annotated[
         float,

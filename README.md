@@ -442,11 +442,19 @@ motor outputs electrically through each transition. Automated tests use
 mock GPIO and I2C interfaces and cannot verify those voltage levels, wiring,
 power transients, or the physical motor driver.
 
-Motion control, Ackermann odometry, localization publishers, LiDAR safety, and
-local mapping are startup-scoped services. Their settings are validated and
-saved without interrupting the active motor/servo adapter, but the backend must
-be restarted before changes to those sections take effect. The UI displays a
-restart reminder after such a save. Rear-axle acquisition supports one or two
+Robot settings apply when saved. Motion is stopped and stays disarmed while the
+runtime applies the validated configuration. Motion control, odometry, localization,
+LiDAR safety, mapping, navigation, and simulation can be enabled or reconfigured
+without restarting the backend. If application fails, the previous configuration
+is restored; a failed restore keeps control blocked.
+
+Speed changes preserve the current map and recorded calibration trials. Changes
+that reset the map, including disabling mapping or changing wheel geometry,
+automatically save a nonempty map under Saved maps before starting an empty
+session. A failed map save prevents the settings change. Unchanged sensor
+publishers keep running through reconfiguration.
+
+Rear-axle acquisition supports one or two
 independent encoders using every current high-level robot-hat implementation:
 AS5048A over SPI, AS5600L over managed I²C, GPIO A/B quadrature, or an explicit
 mock. Each side retains its raw cumulative and delta ticks; Ackermann odometry
@@ -518,7 +526,7 @@ preserving any other configured sensors:
 ```
 
 Set the IMU's measured mounting transform before using its observations for
-localization, and restart the backend after saving localization settings.
+localization, then save to apply it.
 See the [MiniIMU-9 v5 library guide](https://github.com/KarimAziev/robot-hat/blob/main/docs/pololu_miniimu9_v5.md)
 for wiring and calibration details. This integration uses `robot-hat>=3.3.1`.
 

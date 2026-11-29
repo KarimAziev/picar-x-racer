@@ -119,6 +119,29 @@ class TestCarServiceMotionControl(unittest.IsolatedAsyncioTestCase):
         await self.motion.set_mode(RobotMode.MANUAL)
         self.hardware.calls.clear()
 
+    async def test_settings_stop_waits_for_an_in_flight_control_action(self) -> None:
+        self.car._avoid_task = None
+        await self.car.handle_move({"direction": 1, "speed": 20})
+        self.car.settings_applying = True
+        async with self.car.command_lock:
+            stop = asyncio.create_task(self.car.stop_for_settings())
+            await asyncio.sleep(0)
+            self.assertFalse(stop.done())
+        await stop
+        self.assertIn(("stop", None), self.hardware.calls)
+
+    async def test_settings_failure_is_broadcast_as_fault(self) -> None:
+        broadcaster = AsyncMock()
+        self.car.connection_manager = cast(
+            Any, SimpleNamespace(broadcast_json=broadcaster)
+        )
+        self.car.settings_applying = True
+        self.car.settings_error = "Settings could not be restored"
+        await self.car.broadcast()
+        state = broadcaster.call_args.args[0]["payload"]
+        self.assertEqual(state["robotMode"], "fault")
+        self.assertEqual(state["motionFault"], "Settings could not be restored")
+
     async def test_external_actuation_is_broadcast_without_a_control_request(
         self,
     ) -> None:

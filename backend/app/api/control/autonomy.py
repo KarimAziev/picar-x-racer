@@ -2,7 +2,7 @@
 
 from typing import Annotated, Optional
 
-from app.api import robot_deps
+from app.api import runtime_deps
 from app.schemas.autonomy.navigation_mission import NavigationMissionRuntime
 from app.schemas.autonomy import (
     NavigationGoalRequest,
@@ -44,41 +44,41 @@ from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter()
 RelativeMotionDependency = Annotated[
-    Optional[RelativeMotionService], Depends(robot_deps.get_relative_motion_service)
+    Optional[RelativeMotionService], Depends(runtime_deps.get_relative_motion_service)
 ]
 SimulationDependency = Annotated[
     CoherentSimulationSupervisor,
-    Depends(robot_deps.get_coherent_simulation_supervisor),
+    Depends(runtime_deps.get_coherent_simulation_supervisor),
 ]
 MotionControlDependency = Annotated[
     Optional[MotionControlService],
-    Depends(robot_deps.get_motion_control_service),
+    Depends(runtime_deps.get_motion_control_service),
 ]
 OdometryDependency = Annotated[
-    Optional[AckermannOdometryService], Depends(robot_deps.get_odometry_service)
+    Optional[AckermannOdometryService], Depends(runtime_deps.get_odometry_service)
 ]
 MappingDependency = Annotated[
-    Optional[LocalMappingService], Depends(robot_deps.get_local_mapping_service)
+    Optional[LocalMappingService], Depends(runtime_deps.get_local_mapping_service)
 ]
 PoseEstimatorDependency = Annotated[
     PoseEstimatorSupervisor,
-    Depends(robot_deps.get_pose_estimator_supervisor),
+    Depends(runtime_deps.get_pose_estimator_supervisor),
 ]
 ScanMatcherDependency = Annotated[
     KnownWorldScanMatcherSupervisor,
-    Depends(robot_deps.get_known_world_scan_matcher_supervisor),
+    Depends(runtime_deps.get_known_world_scan_matcher_supervisor),
 ]
 NavigationPlanningDependency = Annotated[
     NavigationPlanningService,
-    Depends(robot_deps.get_navigation_planning_service),
+    Depends(runtime_deps.get_navigation_planning_service),
 ]
 NavigationExecutionDependency = Annotated[
     Optional[NavigationExecutionService],
-    Depends(robot_deps.get_navigation_execution_service),
+    Depends(runtime_deps.get_navigation_execution_service),
 ]
 NavigationMissionDependency = Annotated[
     NavigationMissionService,
-    Depends(robot_deps.get_navigation_mission_service),
+    Depends(runtime_deps.get_navigation_mission_service),
 ]
 
 

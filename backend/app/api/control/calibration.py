@@ -2,9 +2,8 @@
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api import robot_deps
-from app.api.control.settings import _reload_running_autonomy_from_app
 from app.exceptions.settings import InvalidSettings, UnchangedSettings
 from app.schemas.autonomy.calibration import (
     CalibrationApply,
@@ -101,14 +100,12 @@ async def preview(data: CalibrationApply, service: Service):
 
 @router.post("/px/api/calibration/apply", response_model=CalibrationStatus)
 async def apply(
-    request: Request,
     data: CalibrationApply,
     service: Service,
     connection: Annotated[
         ConnectionService, Depends(robot_deps.get_connection_manager)
     ],
 ):
-    previous = service.settings.saved_settings.model_copy(deep=True)
     try:
         result = await service.apply(data)
     except (
@@ -118,9 +115,6 @@ async def apply(
         ValidationError,
     ) as error:
         raise display_error(error) from error
-    await _reload_running_autonomy_from_app(
-        request, previous, service.settings.saved_settings
-    )
     await connection.broadcast_json(
         {"type": "robot_partial_settings", "payload": result.saved_config}
     )

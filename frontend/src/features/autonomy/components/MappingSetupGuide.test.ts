@@ -100,8 +100,8 @@ describe("mapping setup", () => {
     expect(store.data.ackermann_odometry.wheel_radius_m).toBe(0.033);
     expect(store.data.lidar_safety).toEqual(before.lidar_safety);
     expect(store.data.motors).toEqual(before.motors);
-    expect(root.textContent).toContain("Mapping settings saved");
-    expect(root.textContent).toContain("restart the robot application");
+    expect(root.textContent).toContain("Mapping settings applied");
+    expect(root.textContent).toContain("The robot is stopped.");
   });
   it("leaves saved settings unchanged when the save fails", async () => {
     measurements();
@@ -115,7 +115,7 @@ describe("mapping setup", () => {
     await flush();
     expect(store.data).toEqual(before);
     expect(root.querySelector('[role="alert"]')?.textContent).toBeTruthy();
-    expect(root.textContent).not.toContain("Mapping settings saved");
+    expect(root.textContent).not.toContain("Mapping settings applied");
   });
   it("does not send incomplete configuration", async () => {
     const result = await store.enableMapping(store.data);
@@ -178,7 +178,7 @@ describe("mapping setup", () => {
       before.localization_sensors,
     );
     expect(store.data.motors).toEqual(before.motors);
-    expect(root.textContent).toContain("Direct manual drive settings saved");
+    expect(root.textContent).toContain("Direct manual drive is ready");
     expect(root.textContent).toContain("Enable mapping");
     await store.enableMapping(store.data);
     expect(store.data.motion_control.max_forward_speed_mps).toBe(0.15);
@@ -199,7 +199,7 @@ describe("mapping setup", () => {
     expect(store.data).toEqual(before);
     expect(root.querySelector('[role="alert"]')?.textContent).toBeTruthy();
     expect(root.textContent).not.toContain(
-      "Direct manual drive settings saved",
+      "Direct manual drive is ready",
     );
   });
   it("disables simulation and its pose correction together", () => {

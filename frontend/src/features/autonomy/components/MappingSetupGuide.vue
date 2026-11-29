@@ -15,11 +15,10 @@
     <p v-if="saved" class="mt-2" role="status">
       {{
         saved === "mapping"
-          ? "Mapping settings saved."
-          : "Direct manual drive settings saved."
+          ? "Mapping settings applied."
+          : "Direct manual drive is ready."
       }}
-      Save any map you want to keep, then restart the robot application to apply
-      these settings.
+      The robot is stopped.
     </p>
     <template v-if="!enabled">
       <p class="mt-2">
@@ -54,13 +53,12 @@
           {{ store.loading ? "Saving…" : "Enable mapping" }}
         </button>
         <p class="mt-2 text-[12px]">
-          The robot stays still. Restart the robot application after saving.
+          The robot stays still while settings are applied.
         </p>
       </template>
     </template>
     <p v-else class="mt-2">
-      Start a mapping session in the Autonomy workspace. Restart the robot
-      application first if you have just enabled mapping.
+      Start a mapping session in the Autonomy workspace.
     </p>
     <div
       v-if="hasManagedFeatures"
@@ -81,7 +79,7 @@
         Use direct manual drive
       </button>
       <p class="mt-2 text-[12px]">
-        Save any map you want to keep before restarting the robot application.
+        The current map is saved automatically before switching.
       </p>
     </div>
     <p v-if="error" class="mt-3" role="alert">{{ error }}</p>

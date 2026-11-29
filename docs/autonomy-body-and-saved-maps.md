@@ -51,9 +51,9 @@ without reducing the specified body dimensions. Live LiDAR sector stop/slow
 distances remain separately configured; this setting is not a substitute for
 physical safety calibration, sensor coverage, or supervised low-speed tests.
 
-Navigation policy and envelope changes currently require a backend restart;
-the settings store reports this. They are not part of the simulator's existing
-hot-reload group.
+Navigation policy and envelope changes apply when saved. Active driving stops
+and requires explicit arming again. In simulation, an envelope change also
+recreates the simulated vehicle and checks its configured starting position.
 
 ## Forward-preferred navigation
 

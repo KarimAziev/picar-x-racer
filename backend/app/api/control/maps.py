@@ -7,7 +7,7 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.api import robot_deps
+from app.api import robot_deps, runtime_deps
 from app.config.config import settings
 from app.schemas.autonomy import (
     MappingSessionState,
@@ -44,7 +44,7 @@ class SaveMapRequest(BaseModel):
 StoreDep = Annotated[SavedMapStore, Depends(get_saved_map_store)]
 BusDep = Annotated[TopicBus, Depends(robot_deps.get_robot_topic_bus)]
 MappingDep = Annotated[
-    Optional[LocalMappingService], Depends(robot_deps.get_local_mapping_service)
+    Optional[LocalMappingService], Depends(runtime_deps.get_local_mapping_service)
 ]
 
 
@@ -92,14 +92,14 @@ async def load_map(
     bus: BusDep,
     mapping: MappingDep,
     motion: Annotated[
-        Optional[MotionControlService], Depends(robot_deps.get_motion_control_service)
+        Optional[MotionControlService], Depends(runtime_deps.get_motion_control_service)
     ],
     navigation: Annotated[
         Optional[NavigationExecutionService],
-        Depends(robot_deps.get_navigation_execution_service),
+        Depends(runtime_deps.get_navigation_execution_service),
     ],
     mission: Annotated[
-        NavigationMissionService, Depends(robot_deps.get_navigation_mission_service)
+        NavigationMissionService, Depends(runtime_deps.get_navigation_mission_service)
     ],
 ) -> MappingSessionStatus:
     def require_safe_pose() -> LocalizationPose2D:

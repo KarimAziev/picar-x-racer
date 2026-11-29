@@ -1,6 +1,7 @@
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Optional
 
 from app.core.px_logger import Logger
+from app.schemas.robot.config import HardwareConfig
 from robot_hat import constrain
 from robot_hat.data_types.config.motor import MotorDirection
 from robot_hat.interfaces.motor_abc import MotorABC
@@ -27,6 +28,9 @@ class CalibrationService:
         self.px = picarx
         self.step = 0.1
         self.settings_service = settings_service
+        self.apply_settings: Optional[
+            Callable[[HardwareConfig], Awaitable[HardwareConfig]]
+        ] = None
 
     def reset_calibration(self) -> Dict[str, Any]:
         saved = self.settings_service.get_saved_settings()
@@ -142,10 +146,12 @@ class CalibrationService:
             raise ValueError("Motor direction must be either 1 or -1")
         return self._update_motor(self._get_motor(index), value)
 
-    def save_calibration(self) -> Dict[str, Any]:
+    async def save_calibration(self) -> Dict[str, Any]:
         _log.info("Saving current calibration settings")
         settings = self.settings_service.get_current_settings()
-        updated = self.settings_service.save_settings(settings)
+        if self.apply_settings is None:
+            raise RuntimeError("Settings application is unavailable")
+        updated = await self.apply_settings(settings)
         return updated.model_dump(mode="json")
 
     def current_calibration_settings(self) -> Dict[str, Any]:

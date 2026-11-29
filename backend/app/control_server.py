@@ -159,22 +159,43 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # coherent encoder, IMU, LiDAR, and truth samples.
         if coherent_simulation_supervisor:
             await coherent_simulation_supervisor.start()
-        app.state.localization_sensor_service = localization_sensor_service
         app.state.robot_topic_bus = topic_bus
         app.state.robot_smbus_manager = smbus_manager
-        app.state.motion_control_service = motion_control_service
-        app.state.steering_feedback_service = steering_feedback_service
-        app.state.odometry_service = odometry_service
-        app.state.lidar_safety_service = lidar_safety_service
-        app.state.local_mapping_service = local_mapping_service
-        app.state.relative_motion_service = relative_motion_service
-        app.state.navigation_execution_service = navigation_execution_service
-        app.state.navigation_mission_service = navigation_mission_service
-        app.state.coherent_simulation_supervisor = coherent_simulation_supervisor
-        app.state.pose_estimator_supervisor = pose_estimator_supervisor
-        app.state.known_world_scan_matcher_supervisor = (
-            known_world_scan_matcher_supervisor
+
+        from app.api.robot_runtime import RobotRuntime, RuntimeServices
+        from app.api.control.maps import get_saved_map_store
+
+        runtime = RobotRuntime(
+            RuntimeServices(
+                motion=deps["motion_control_service"],
+                steering=deps["steering_feedback_service"],
+                odometry=deps["odometry_service"],
+                sensors=deps["localization_sensor_service"],
+                safety=deps["lidar_safety_service"],
+                mapping=deps["local_mapping_service"],
+                planning=robot_deps.get_navigation_planning_service(
+                    deps["config_manager"], deps["topic_bus"]
+                ),
+                execution=deps["navigation_execution_service"],
+                mission=deps["navigation_mission_service"],
+                relative=deps["relative_motion_service"],
+                simulation=deps["coherent_simulation_supervisor"],
+                pose=deps["pose_estimator_supervisor"],
+                scan_matching=deps["known_world_scan_matcher_supervisor"],
+            ),
+            deps["robot_service"],
+            deps["guided_calibration_service"].settings,
+            deps["guided_calibration_service"],
+            deps["topic_bus"],
+            deps["smbus_manager"],
+            robot_deps.get_selectable_drive_hardware(
+                deps["robot_service"].px, deps["config_manager"]
+            ),
+            get_saved_map_store(),
         )
+        app.state.robot_runtime = runtime
+        deps["guided_calibration_service"].apply_settings = runtime.merge
+        deps["robot_service"].calibration.apply_settings = runtime.save
 
         async def broadcast_distance(distance: float) -> None:
             rel_speed = (
@@ -217,6 +238,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         yield
     finally:
+        runtime = getattr(app.state, "robot_runtime", None)
+        if runtime is not None:
+            services = runtime.services
+            motion_control_service = services.motion
+            steering_feedback_service = services.steering
+            odometry_service = services.odometry
+            localization_sensor_service = services.sensors
+            lidar_safety_service = services.safety
+            local_mapping_service = services.mapping
+            relative_motion_service = services.relative
+            navigation_execution_service = services.execution
+            navigation_mission_service = services.mission
+            coherent_simulation_supervisor = services.simulation
+            pose_estimator_supervisor = services.pose
+            known_world_scan_matcher_supervisor = services.scan_matching
         cancelled = False
         if guided_calibration_service:
             try:

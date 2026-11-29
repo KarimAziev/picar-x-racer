@@ -422,47 +422,6 @@ const ledDefaults = {
   interval: null,
 };
 
-const startupScopedConfigKeys = [
-  "motion_control",
-  "navigation",
-] as const satisfies readonly (keyof Data)[];
-
-const runtimeOptionalConfigKeys = [
-  "ackermann_odometry",
-  "lidar_safety",
-  "local_mapping",
-] as const;
-
-const changesStartupScopedConfig = (data: Partial<Data>, current: Data) => {
-  const startupSectionChanged = startupScopedConfigKeys.some(
-    (key) =>
-      key in data && JSON.stringify(data[key]) !== JSON.stringify(current[key]),
-  );
-  const steeringChanged =
-    data.localization_sensors !== undefined &&
-    data.localization_sensors.steering.enabled !==
-      current.localization_sensors.steering.enabled;
-  const optionalServiceTopologyChanged = runtimeOptionalConfigKeys.some(
-    (key) =>
-      data[key] !== undefined && data[key].enabled !== current[key].enabled,
-  );
-  return (
-    startupSectionChanged || steeringChanged || optionalServiceTopologyChanged
-  );
-};
-
-const showSavedMessages = (
-  messager: ReturnType<typeof useMessagerStore>,
-  restartRequired: boolean,
-) => {
-  messager.success("Robot configuration saved");
-  if (restartRequired) {
-    messager.warning(
-      "Restart the backend to apply autonomy runtime configuration changes.",
-    );
-  }
-};
-
 const defaultState: State = {
   loading: false,
   loaded: false,
@@ -713,7 +672,6 @@ export const useStore = defineStore("robot", {
     },
     async saveData(data: Data) {
       const messager = useMessagerStore();
-      const restartRequired = changesStartupScopedConfig(data, this.data);
 
       try {
         this.loading = true;
@@ -723,7 +681,7 @@ export const useStore = defineStore("robot", {
         );
 
         this.data = response;
-        showSavedMessages(messager, restartRequired);
+        messager.success("Robot settings applied");
       } catch (error) {
         messager.error(robotSettingsError(error, this.config), "Robot settings were not saved");
       } finally {
@@ -752,7 +710,7 @@ export const useStore = defineStore("robot", {
         );
         this.partialData = { ...patch, ...response };
         this.data = { ...this.data, ...this.partialData };
-        showSavedMessages(useMessagerStore(), true);
+        useMessagerStore().success("Robot settings applied");
         return { ok: true } as const;
       } catch (error) {
         return { ok: false, error: robotSettingsError(error, this.config) } as const;
@@ -762,12 +720,11 @@ export const useStore = defineStore("robot", {
     },
     async updatePartialData(data: Partial<Data>) {
       const messager = useMessagerStore();
-      const restartRequired = changesStartupScopedConfig(data, this.data);
 
       try {
         this.loading = true;
         await robotApi.patch<Partial<Data>>("px/api/settings/config", data);
-        showSavedMessages(messager, restartRequired);
+        messager.success("Robot settings applied");
       } catch (error) {
         messager.error(robotSettingsError(error, this.config), "Robot settings were not saved");
       } finally {

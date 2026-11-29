@@ -738,30 +738,33 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
         saved = PartialHardwareConfig.model_validate(
             {"pose_estimation": {"imu_yaw_bias_radps": 0.012}}
         )
-        self.settings.merge_if_current.return_value = saved
+        apply_settings = AsyncMock(return_value=saved)
+        self.service.apply_settings = apply_settings
         result = await self.service.apply(
             CalibrationApply(trial_ids=[trial.id, "repeat"])
         )
-        self.settings.merge_if_current.assert_called_once_with(
-            saved, self.config, calibration_step="imu_bias"
+        apply_settings.assert_awaited_once_with(
+            saved, expected=self.config, calibration_step="imu_bias"
         )
         self.assertEqual(
             result.saved_config, {"pose_estimation": {"imu_yaw_bias_radps": 0.012}}
         )
         self.assertFalse(self.config.pose_estimation.enabled)
 
-    async def test_apply_failure_releases_arming_gate(self):
+    async def test_apply_failure_preserves_trials(self):
         session = self.session("imu_bias")
         trial = self.service._trial(session, True, "Measured", gyro_bias_radps=0.012)
         self.service.trials = [trial, trial.model_copy(update={"id": "repeat"})]
         motion = MagicMock(spec=MotionControlService)
         motion.set_mode = AsyncMock()
+        motion.calibration_active = False
         self.service.motion = motion
-        self.settings.merge_if_current.side_effect = RuntimeError("disk full")
+        self.service.apply_settings = AsyncMock(side_effect=RuntimeError("disk full"))
+        trials = list(self.service.trials)
         with self.assertRaisesRegex(RuntimeError, "disk full"):
             await self.service.apply(CalibrationApply(trial_ids=[trial.id, "repeat"]))
         self.assertFalse(motion.calibration_active)
-        motion.set_mode.assert_awaited_once_with(RobotMode.DISARMED)
+        self.assertEqual(self.service.trials, trials)
 
     def test_stopping_review_includes_body_response_margin_and_rejects_lower_speed(
         self,

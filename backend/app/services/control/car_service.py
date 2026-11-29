@@ -113,6 +113,10 @@ class CarService:
         self._last_broadcast: float = 0.0
         self._motion_sequences: Dict[MotionSource, int] = {}
         self._desired_steering_degrees = 0.0
+        self.settings_applying = False
+        self.settings_interrupted = False
+        self.settings_error: str | None = None
+        self._command_lock = asyncio.Lock()
         self.servo_tuning_active = False
         self._resume_motion_after_tuning = False
         self._state_broadcast_task: Union[asyncio.Task[None], None] = None
@@ -235,6 +239,10 @@ class CarService:
             await asyncio.sleep(0.1)
 
     async def broadcast(self, *, only_changed: bool = False) -> None:
+        if getattr(self, "settings_applying", False) and not getattr(
+            self, "settings_error", None
+        ):
+            return
         lock = getattr(self, "_broadcast_lock", None)
         if lock is None:
             lock = self._broadcast_lock = asyncio.Lock()
@@ -287,9 +295,13 @@ class CarService:
             "motionControlEnabled": motion_service is not None,
             "servoTuningActive": getattr(self, "servo_tuning_active", False),
             "robotMode": (
-                "calibration"
-                if self.px.calibration_active
-                else motion_service.mode.value if motion_service else "legacy"
+                "fault"
+                if getattr(self, "settings_error", None)
+                else (
+                    "calibration"
+                    if self.px.calibration_active
+                    else motion_service.mode.value if motion_service else "legacy"
+                )
             ),
             "motionGeneration": (
                 motion_service.mode_generation if motion_service else 0
@@ -312,9 +324,12 @@ class CarService:
                 motion_service.mode == RobotMode.ESTOP if motion_service else False
             ),
             "motionFault": (
-                str(motion_service.last_error)
-                if motion_service and motion_service.last_error
-                else None
+                getattr(self, "settings_error", None)
+                or (
+                    str(motion_service.last_error)
+                    if motion_service and motion_service.last_error
+                    else None
+                )
             ),
         }
 
@@ -332,7 +347,21 @@ class CarService:
             "payload": self.current_state,
         }
 
+    @property
+    def command_lock(self) -> asyncio.Lock:
+        lock = getattr(self, "_command_lock", None)
+        if lock is None:
+            lock = self._command_lock = asyncio.Lock()
+        return lock
+
     async def process_action(self, action: str, payload, websocket: WebSocket) -> None:
+        if action in {"stop", "emergencyStop", "saveCalibration"}:
+            await self._process_action(action, payload, websocket)
+            return
+        async with self.command_lock:
+            await self._process_action(action, payload, websocket)
+
+    async def _process_action(self, action: str, payload, websocket: WebSocket) -> None:
         """
         Processes specific actions received from WebSocket messages and performs the corresponding operations.
 
@@ -342,6 +371,15 @@ class CarService:
             websocket (WebSocket): WebSocket connection instance.
         """
         self._ensure_running()
+        if getattr(self, "settings_applying", False):
+            if action in {"stop", "emergencyStop"}:
+                self.settings_interrupted = True
+            else:
+                await self.connection_manager.error(
+                    getattr(self, "settings_error", None)
+                    or "Robot settings are being applied"
+                )
+                return
         if getattr(self.px, "calibration_active", False) is True and action not in {
             "stop",
             "emergencyStop",
@@ -411,8 +449,6 @@ class CarService:
             handler = calibration_actions_map[action]
             if inspect.iscoroutinefunction(handler):
                 calibrationData = await handler()
-            elif action == "saveCalibration":
-                calibrationData = await asyncio.to_thread(handler)
             else:
                 calibrationData = await asyncio.to_thread(
                     self._run_hardware_action, handler
@@ -549,6 +585,8 @@ class CarService:
     async def start_servo_tuning(self, _: Any = None) -> None:
         """Stop drive output and reserve manual servo movement for tuning."""
         self._ensure_running()
+        if getattr(self, "settings_applying", False):
+            raise ValueError("Robot settings are being applied")
         if self.px.calibration_active:
             raise ValueError("Finish guided motion calibration before tuning servos")
         motion = self.motion_control_service
@@ -645,6 +683,16 @@ class CarService:
                 self.distance_service.interval = self._prev_distance_interval
             if self.auto_measure_distance_mode:
                 await self.distance_service.start_all()
+
+    async def stop_for_settings(self) -> None:
+        async with self.command_lock:
+            await self._stop_avoid_loop()
+            self.avoid_obstacles_mode = False
+            if (
+                self.motion_control_service is not None
+                or self.px.motor_controller is not None
+            ):
+                await self.handle_stop()
 
     async def _stop_avoid_loop(self) -> None:
         if self._avoid_task:

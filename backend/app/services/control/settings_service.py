@@ -165,6 +165,25 @@ class SettingsService:
 
         return HardwareConfig(**saved_dict)
 
+    def activate_hardware(self, config: HardwareConfig, *, force: bool = False) -> None:
+        """Apply actuator configuration while retaining the saved configuration."""
+        with self._settings_lock, self.px.hardware_session():
+            if not force and not any(
+                getattr(config, name) != getattr(self.px.config, name)
+                for name in self._PICARX_CONFIG_FIELDS
+            ):
+                return
+            self._validate_hardware(config)
+            self._validate_hardware_transition(config)
+            self.px.cleanup()
+            self.px.init_hardware(config=config, strict=True)
+
+    def persist_applied(self, config: HardwareConfig) -> HardwareConfig:
+        """Persist an activated configuration and notify settings subscribers."""
+        self._validate_hardware(config)
+        saved = self._activate_and_persist(config, activate_hardware=False)
+        return HardwareConfig.model_validate(saved)
+
     def _activate_and_persist(
         self,
         config: HardwareConfig,

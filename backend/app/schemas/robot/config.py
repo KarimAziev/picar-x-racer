@@ -46,7 +46,7 @@ class HardwareConfig(BaseModel):
     navigation: NavigationConfig = Field(
         default_factory=NavigationConfig,
         title="Navigation geometry and policy",
-        description="Choose how routes are planned and enter the robot body dimensions. Measure the axle spacing separately under Ackermann odometry. Save and restart the backend to apply changes.",
+        description="Choose how routes are planned and enter the robot body dimensions. Measure the axle spacing separately under Ackermann odometry.",
     )
 
     schema_version: Annotated[
@@ -66,7 +66,7 @@ class HardwareConfig(BaseModel):
         Field(
             title="Motion control",
             description=(
-                "Converts driving commands into motor speed and steering angle. Enter measured forward and reverse speeds before enabling. Required for Ackermann odometry. Save and restart the backend to apply changes."
+                "Converts driving commands into motor speed and steering angle. Enter measured forward and reverse speeds before enabling. Required for Ackermann odometry."
             ),
         ),
     ] = MotionControlConfig()
@@ -76,7 +76,7 @@ class HardwareConfig(BaseModel):
         Field(
             title="Ackermann odometry",
             description=(
-                "Tracks distance travelled and turns using wheel encoders and steering angle. First configure Motion control and Localization sensors > Drive encoders, then enter the wheel measurements below. Save and restart the backend after enabling."
+                "Tracks distance travelled and turns using wheel encoders and steering angle. First configure Motion control and Localization sensors > Drive encoders, then enter the wheel measurements below."
             ),
         ),
     ] = AckermannOdometryConfig()
@@ -105,7 +105,7 @@ class HardwareConfig(BaseModel):
         LidarSafetyConfig,
         Field(
             title="LiDAR directional safety",
-            description="Automatically slow or stop driving toward nearby obstacles. First enable Motion control and Localization sensors > LiDAR sensor. Set stopping distances that allow room for the whole robot. Restart the backend after enabling.",
+            description="Automatically slow or stop driving toward nearby obstacles. First enable Motion control and Localization sensors > LiDAR sensor. Set stopping distances that allow room for the whole robot.",
         ),
     ] = LidarSafetyConfig()
 
@@ -113,7 +113,7 @@ class HardwareConfig(BaseModel):
         LocalMappingConfig,
         Field(
             title="Local occupancy mapping",
-            description="Build a top-down map of free space and obstacles as you drive. First enable Motion control, Localization sensors > LiDAR sensor and Drive encoders, and Ackermann odometry. Then enable mapping, save, and restart the backend. Mapping does not start driving.",
+            description="Build a top-down map of free space and obstacles as you drive. First enable Motion control, Localization sensors > LiDAR sensor and Drive encoders, and Ackermann odometry. Then enable mapping and save. Mapping does not start driving.",
         ),
     ] = LocalMappingConfig()
 
@@ -286,7 +286,7 @@ class HardwareConfig(BaseModel):
                 )
             if self.motion_control is not None and not self.motion_control.enabled:
                 raise ValueError(
-                    "To enable Ackermann odometry, open Robot > Motion control, enter the measured forward and reverse speeds, enable it, and save. Odometry uses its steering angle to calculate turns. Restart the backend after setup."
+                    "To enable Ackermann odometry, open Robot > Motion control, enter the measured forward and reverse speeds, enable it, and save. Odometry uses its steering angle to calculate turns."
                 )
             known_resolutions = (
                 {

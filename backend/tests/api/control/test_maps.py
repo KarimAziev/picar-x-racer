@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from httpx import ASGITransport, AsyncClient
-from app.api import robot_deps
+from app.api import robot_deps, runtime_deps
 from app.api.control.maps import get_saved_map_store
 from app.control_server import app
 from app.services.autonomy import (
@@ -43,10 +43,10 @@ class SavedMapRouteTests(unittest.IsolatedAsyncioTestCase):
             {
                 get_saved_map_store: lambda: self.store,
                 robot_deps.get_robot_topic_bus: lambda: self.bus,
-                robot_deps.get_local_mapping_service: lambda: self.mapping,
-                robot_deps.get_motion_control_service: lambda: self.motion,
-                robot_deps.get_navigation_execution_service: lambda: None,
-                robot_deps.get_navigation_mission_service: lambda: self.mission,
+                runtime_deps.get_local_mapping_service: lambda: self.mapping,
+                runtime_deps.get_motion_control_service: lambda: self.motion,
+                runtime_deps.get_navigation_execution_service: lambda: None,
+                runtime_deps.get_navigation_mission_service: lambda: self.mission,
             }
         )
         self.client = AsyncClient(

@@ -876,7 +876,7 @@ class SteeringCalibrationPointConfig(BaseModel):
 class SteeringPositionConfigBase(BaseModel):
     enabled: EnabledField = Field(
         default=False,
-        description="Read the actual steering angle from this sensor. Measure the straight-ahead center angle and configure the ratio or calibration points first. Restart the backend after enabling.",
+        description="Read the actual steering angle from this sensor. Measure the straight-ahead center angle and configure the ratio or calibration points first.",
     )
     sample_frequency_hz: Annotated[
         float,

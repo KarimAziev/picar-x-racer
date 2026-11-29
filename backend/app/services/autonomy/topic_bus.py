@@ -200,6 +200,14 @@ class TopicBus:
         self._register_topic(topic)
         return cast(Optional[T], self._latest.get(topic.name))
 
+    def clear_latest(self, topic: Topic[T]) -> None:
+        """Discard retained data and queued samples when its reference changes."""
+        self._bind_running_loop()
+        self._latest.pop(topic.name, None)
+        for subscription in tuple(self._subscriptions.get(topic.name, ())):
+            while not subscription._queue.empty():
+                subscription._queue.get_nowait()
+
     def stats(self, topic: Topic[Any]) -> TopicStats:
         self._register_topic(topic)
         stats = self._stats[topic.name]

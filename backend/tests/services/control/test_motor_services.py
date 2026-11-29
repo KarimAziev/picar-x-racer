@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from threading import Event, RLock
 from typing import Any, cast
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from app.adapters.picarx_adapter import PicarxAdapter
 from app.schemas.robot.config import HardwareConfig
@@ -61,7 +61,7 @@ class TestMotorConfiguration(unittest.TestCase):
         self.assertIsNone(adapter.motor_controller)
 
 
-class TestMotorCalibration(unittest.TestCase):
+class TestMotorCalibration(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.motors = [MagicMock(direction=1), MagicMock(direction=-1)]
         for motor in self.motors:
@@ -119,16 +119,17 @@ class TestMotorCalibration(unittest.TestCase):
             [call.stop_all(), call.reset_calibration()],
         )
 
-    def test_save_calibration_persists_the_current_runtime_settings(self):
+    async def test_save_calibration_persists_the_current_runtime_settings(self):
         current = MagicMock()
         saved = MagicMock()
         saved.model_dump.return_value = {"saved": True}
         self.settings_service.get_current_settings.return_value = current
-        self.settings_service.save_settings.return_value = saved
+        apply_settings = AsyncMock(return_value=saved)
+        self.service.apply_settings = apply_settings
 
-        result = self.service.save_calibration()
+        result = await self.service.save_calibration()
 
-        self.settings_service.save_settings.assert_called_once_with(current)
+        apply_settings.assert_awaited_once_with(current)
         saved.model_dump.assert_called_once_with(mode="json")
         self.assertEqual(result, {"saved": True})
 

@@ -43,11 +43,11 @@ describe("robot configuration save feedback", () => {
 
     await robot.updatePartialData({ led: { ...robot.data.led, pin: 17 } });
 
-    expect(success).toHaveBeenCalledWith("Robot configuration saved");
+    expect(success).toHaveBeenCalledWith("Robot settings applied");
     expect(warning).not.toHaveBeenCalled();
   });
 
-  it("reports that startup-scoped autonomy changes require a restart", async () => {
+  it("acknowledges applied autonomy settings", async () => {
     const robot = useRobotStore();
     const messager = useMessagerStore();
     const success = vi.spyOn(messager, "success");
@@ -60,10 +60,8 @@ describe("robot configuration save feedback", () => {
       },
     });
 
-    expect(success).toHaveBeenCalledWith("Robot configuration saved");
-    expect(warning).toHaveBeenCalledWith(
-      "Restart the backend to apply autonomy runtime configuration changes.",
-    );
+    expect(success).toHaveBeenCalledWith("Robot settings applied");
+    expect(warning).not.toHaveBeenCalled();
   });
 
   it("reports localization publisher changes as hot reloaded", async () => {
@@ -84,13 +82,13 @@ describe("robot configuration save feedback", () => {
     expect(warning).not.toHaveBeenCalled();
   });
 
-  it("keeps overall body length separate from wheelbase and reports restart", async () => {
+  it("keeps overall body length separate from wheelbase when applying geometry", async () => {
     const robot = useRobotStore();
     const wheelbase = robot.data.ackermann_odometry.wheelbase_m;
     const warning = vi.spyOn(useMessagerStore(), "warning");
     await robot.updatePartialData({ navigation: { ...robot.data.navigation, body_length_m: 0.57 } });
     expect(robot.data.ackermann_odometry.wheelbase_m).toBe(wheelbase);
-    expect(warning).toHaveBeenCalledWith("Restart the backend to apply autonomy runtime configuration changes.");
+    expect(warning).not.toHaveBeenCalled();
   });
 
   it("reports enabled odometry geometry tuning as hot reloaded", async () => {

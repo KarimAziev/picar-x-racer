@@ -99,9 +99,9 @@ class TestMotionControlService(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("stop", None), self.hardware.calls)
         self.assertEqual(self.service.mode, RobotMode.ESTOP)
 
-    async def test_saved_speed_curve_requires_restart_before_arming(self):
-        self.service.calibration_restart_required = True
-        with self.assertRaisesRegex(ModeTransitionError, "Restart"):
+    async def test_settings_application_blocks_arming(self):
+        self.service.settings_paused = True
+        with self.assertRaisesRegex(ModeTransitionError, "being applied"):
             await self.service.set_mode(RobotMode.MANUAL)
         await self.service.set_mode(RobotMode.DISARMED)
         await self.service.emergency_stop("operator")

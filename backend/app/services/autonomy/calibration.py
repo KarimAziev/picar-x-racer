@@ -20,6 +20,7 @@ from app.schemas.autonomy.calibration import (
     CalibrationTrial,
 )
 from app.schemas.robot.config import HardwareConfig, PartialHardwareConfig
+from app.schemas.robot.calibration_progress import CalibrationStep
 from app.schemas.robot.localization_sensors import (
     AS5048AEncoderConfig,
     AS5600LEncoderConfig,
@@ -38,6 +39,16 @@ from app.services.control.settings_service import SettingsService
 
 class CalibrationError(ValueError):
     """A recoverable setup or measurement failure suitable for display."""
+
+
+class ApplySettings(Protocol):
+    async def __call__(
+        self,
+        changes: PartialHardwareConfig,
+        *,
+        calibration_step: CalibrationStep | None = None,
+        expected: HardwareConfig | None = None,
+    ) -> PartialHardwareConfig: ...
 
 
 class CalibrationHardware(Protocol):
@@ -213,6 +224,8 @@ class GuidedCalibrationService:
             ]
         )
         self._hardware_fault = False
+        self.settings_applying = False
+        self.apply_settings: ApplySettings | None = None
 
     def observation(self, config: HardwareConfig) -> Observation:
         now = self.clock()
@@ -411,6 +424,8 @@ class GuidedCalibrationService:
                 raise CalibrationError(
                     "Another calibration is active. Finish or cancel it first."
                 )
+            if self.settings_applying:
+                raise CalibrationError("Robot settings are being applied")
             if getattr(self.hardware, "servo_tuning_active", False) is True:
                 raise CalibrationError(
                     "Stop servo tuning before starting guided motion calibration"
@@ -1220,6 +1235,8 @@ class GuidedCalibrationService:
 
     async def apply(self, request: CalibrationApply) -> CalibrationStatus:
         async with self._lock:
+            if self.settings_applying:
+                raise CalibrationError("Robot settings are being applied")
             if getattr(self.hardware, "servo_tuning_active", False) is True:
                 raise CalibrationError(
                     "Stop servo tuning before applying guided measurements"
@@ -1228,22 +1245,13 @@ class GuidedCalibrationService:
             step: CalibrationKind = next(
                 trial.kind for trial in self.trials if trial.id in request.trial_ids
             )
-            if self.motion:
-                self.motion.calibration_active = True
-            try:
-                if self.motion:
-                    await self.motion.set_mode(RobotMode.DISARMED)
-                saved = await asyncio.to_thread(
-                    self.settings.merge_if_current,
-                    PartialHardwareConfig.model_validate(update),
-                    self.settings.saved_settings.model_copy(deep=True),
-                    calibration_step=step,
-                )
-                if self.motion and "motion_control" in update:
-                    self.motion.calibration_restart_required = True
-            finally:
-                if self.motion:
-                    self.motion.calibration_active = False
+            if self.apply_settings is None:
+                raise CalibrationError("Settings application is unavailable")
+            saved = await self.apply_settings(
+                PartialHardwareConfig.model_validate(update),
+                calibration_step=step,
+                expected=self.settings.saved_settings.model_copy(deep=True),
+            )
             result = self.status()
             result.saved_config = saved.model_dump(mode="json", exclude_unset=True)
             return result

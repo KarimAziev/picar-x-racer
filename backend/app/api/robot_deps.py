@@ -307,6 +307,17 @@ def get_motion_control_service(
     """Build the opt-in single-writer motion runtime from calibrated config."""
 
     config = HardwareConfig.model_validate(config_manager.load_data())
+    return build_motion_control_service(
+        config, drive_hardware, topic_bus, steering_feedback_service
+    )
+
+
+def build_motion_control_service(
+    config: HardwareConfig,
+    drive_hardware: SelectableDriveHardware,
+    topic_bus: TopicBus,
+    steering_feedback_service: Optional[SteeringFeedbackService],
+) -> Optional[MotionControlService]:
     motion = config.motion_control
     if not motion.enabled:
         return None
@@ -366,6 +377,12 @@ def get_odometry_service(
     """Build odometry only after measured Ackermann geometry is enabled."""
 
     config = HardwareConfig.model_validate(config_manager.load_data())
+    return build_odometry_service(config, topic_bus)
+
+
+def build_odometry_service(
+    config: HardwareConfig, topic_bus: TopicBus
+) -> Optional[AckermannOdometryService]:
     odometry = config.ackermann_odometry
     if not odometry.enabled:
         return None
@@ -943,6 +960,12 @@ def get_navigation_planning_service(
     """Return a goal planner configured with the vehicle's steering geometry."""
 
     config = HardwareConfig.model_validate(config_manager.load_data())
+    return build_navigation_planning_service(config, topic_bus)
+
+
+def build_navigation_planning_service(
+    config: HardwareConfig, topic_bus: TopicBus
+) -> NavigationPlanningService:
     odometry = config.ackermann_odometry
     path_smoother = None
     if odometry.enabled and odometry.wheelbase_m is not None:
@@ -978,6 +1001,17 @@ def get_navigation_execution_service(
     ],
 ) -> Optional[NavigationExecutionService]:
     config = HardwareConfig.model_validate(config_manager.load_data())
+    return build_navigation_execution_service(
+        config, topic_bus, motion_control_service, planning_service
+    )
+
+
+def build_navigation_execution_service(
+    config: HardwareConfig,
+    topic_bus: TopicBus,
+    motion_control_service: Optional[MotionControlService],
+    planning_service: NavigationPlanningService,
+) -> Optional[NavigationExecutionService]:
     odometry = config.ackermann_odometry
     if (
         motion_control_service is None
@@ -1022,6 +1056,14 @@ def get_relative_motion_service(
     ],
 ) -> Optional[RelativeMotionService]:
     config = HardwareConfig.model_validate(config_manager.load_data())
+    return build_relative_motion_service(config, topic_bus, motion_control_service)
+
+
+def build_relative_motion_service(
+    config: HardwareConfig,
+    topic_bus: TopicBus,
+    motion_control_service: Optional[MotionControlService],
+) -> Optional[RelativeMotionService]:
     if motion_control_service is None or not config.ackermann_odometry.enabled:
         return None
     wheelbase_m = config.ackermann_odometry.wheelbase_m

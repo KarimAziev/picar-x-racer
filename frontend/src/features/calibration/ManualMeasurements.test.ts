@@ -78,7 +78,7 @@ describe("manual measurement persistence", () => {
         },
         { params: { calibration_step: "imu_mount" } },
       );
-      expect(root.textContent).toContain("Measurements saved");
+      expect(root.textContent).toContain("Measurements applied");
     },
   );
 
@@ -96,7 +96,7 @@ describe("manual measurement persistence", () => {
     await flush();
     click("Apply measurements");
     await flush();
-    expect(root.textContent).not.toContain("Measurements saved");
+    expect(root.textContent).not.toContain("Measurements applied");
     expect(root.querySelector('[role="alert"]')).not.toBeNull();
     expect(patch).toHaveBeenCalledWith(
       "px/api/settings/config",

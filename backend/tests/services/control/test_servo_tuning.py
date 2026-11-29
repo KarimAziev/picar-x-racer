@@ -129,7 +129,7 @@ class TestServoTuning(unittest.TestCase):
 
 
 class TestServoTuningMotion(unittest.IsolatedAsyncioTestCase):
-    async def test_saving_keeps_tuning_active_and_motion_paused(self) -> None:
+    async def test_saving_broadcasts_the_applied_calibration(self) -> None:
         from unittest.mock import AsyncMock
         from app.services.control.car_service import CarService
 
@@ -141,7 +141,7 @@ class TestServoTuningMotion(unittest.IsolatedAsyncioTestCase):
         car.px.servo_tuning_active = True
         car.calibration = MagicMock()
         saved = {"steering_servo": {"max_pulse": 2400}}
-        car.calibration.save_calibration.return_value = saved
+        car.calibration.save_calibration = AsyncMock(return_value=saved)
         car.connection_manager = MagicMock()
         car.connection_manager.broadcast_json = AsyncMock()
         car.motion_control_service = MagicMock()
@@ -149,7 +149,7 @@ class TestServoTuningMotion(unittest.IsolatedAsyncioTestCase):
         car._resume_motion_after_tuning = True
         with patch.object(car, "broadcast", new_callable=AsyncMock):
             await car.process_action("saveCalibration", None, MagicMock())
-        car.calibration.save_calibration.assert_called_once()
+        car.calibration.save_calibration.assert_awaited_once()
         car.connection_manager.broadcast_json.assert_awaited_once_with(
             {"type": "saveCalibration", "payload": saved}
         )

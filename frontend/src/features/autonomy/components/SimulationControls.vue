@@ -246,7 +246,7 @@ const simulationPrerequisiteError = computed(() => {
   const { motion_control: motion, ackermann_odometry: odometry } =
     robotStore.data;
   if (!motion.enabled)
-    return "Open Robot > Motion control, enter both measured maximum speeds (m/s), enable it, and save. Restart the robot application after setup.";
+    return "Open Robot > Motion control, enter both measured maximum speeds (m/s), enable it, and save.";
   if (
     motion.max_forward_speed_mps === null ||
     motion.max_reverse_speed_mps === null
@@ -254,7 +254,7 @@ const simulationPrerequisiteError = computed(() => {
     return "Enter Measured maximum forward speed (m/s) and Measured maximum reverse speed (m/s) under Robot > Motion control.";
   }
   if (!odometry.enabled) {
-    return "Configure Robot > Ackermann odometry. If you have no physical encoders, enable Coherent simulation in the same save using the bottom Save button. Restart the robot application after setup.";
+    return "Configure Robot > Ackermann odometry. If you have no physical encoders, enable Coherent simulation in the same save using the bottom Save button.";
   }
   if (
     odometry.wheelbase_m === null ||

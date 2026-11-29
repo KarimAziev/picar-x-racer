@@ -710,6 +710,32 @@ class LocalizationSensorService:
             self._started = False
             await self._stop_publishers(self._publishers)
 
+    def retain_publishers_from(
+        self, previous: "LocalizationSensorService", names: Sequence[SensorName]
+    ) -> None:
+        """Share unchanged acquisition tasks across a configuration transaction."""
+        for name in names:
+            publisher = previous._publishers.get(name)
+            if publisher is not None:
+                self._publishers[name] = publisher
+
+    async def stop_replaced_by(self, replacement: "LocalizationSensorService") -> None:
+        """Release only devices not owned by the replacement supervisor."""
+        async with self._reconfigure_lock:
+            self._started = False
+            errors: list[Exception] = []
+            for name, publisher in self._publishers.items():
+                if replacement._publishers.get(name) is publisher:
+                    continue
+                try:
+                    await publisher.stop()
+                except Exception as error:
+                    errors.append(error)
+            if errors:
+                raise RuntimeError(
+                    "Unable to release sensor devices: " + "; ".join(map(str, errors))
+                ) from errors[0]
+
     async def restart_failed(self, sensor_name: SensorName) -> SensorPublisherStatus:
         """Reconnect a stopped publisher without disturbing other sensor streams."""
         async with self._reconfigure_lock:

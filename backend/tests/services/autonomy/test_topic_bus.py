@@ -59,6 +59,19 @@ class TestTopicBus(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(non_replaying.pending_messages, 0)
         self.assertEqual(self.bus.latest(self.topic), 10)
 
+    async def test_clear_discards_retained_and_pending_samples_without_unsubscribing(
+        self,
+    ) -> None:
+        subscription = self.bus.subscribe(self.topic, max_queue_size=2)
+        self.bus.publish(self.topic, 1)
+        self.bus.publish(self.topic, 2)
+        self.bus.clear_latest(self.topic)
+        self.assertIsNone(self.bus.latest(self.topic))
+        self.assertEqual(subscription.pending_messages, 0)
+        self.assertFalse(subscription.closed)
+        self.bus.publish(self.topic, 3)
+        self.assertEqual(await subscription.get(), 3)
+
     async def test_non_retained_topic_does_not_replay(self) -> None:
         transient = Topic("/test/transient", str, retain_latest=False)
         self.bus.publish(transient, "event")

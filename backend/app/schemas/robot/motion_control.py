@@ -16,7 +16,7 @@ class MotionControlConfig(BaseModel):
 
     enabled: EnabledField = Field(
         default=False,
-        description="Use measured speeds to control driving and provide steering angles for odometry. Fill in both maximum speeds before enabling. Save and restart the backend to apply changes.",
+        description="Use measured speeds to control driving and provide steering angles for odometry. Fill in both maximum speeds before enabling.",
     )
     control_frequency_hz: Annotated[
         float,

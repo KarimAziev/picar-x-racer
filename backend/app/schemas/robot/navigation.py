@@ -7,13 +7,13 @@ from typing_extensions import Self
 
 
 class NavigationConfig(BaseModel):
-    """Forward-route preference and an optional measured body envelope about the rear axle. Changes require backend restart."""
+    """Forward-route preference and an optional measured body envelope about the rear axle."""
 
     model_config = ConfigDict(title="Navigation body envelope and routing")
     prefer_forward: bool = Field(
         default=True,
         title="Prefer forward routes",
-        description="Try a bounded forward-only turning search before permitting reverse recovery. Requires backend restart.",
+        description="Try a bounded forward-only turning search before permitting reverse recovery.",
     )
     forward_search_nodes: int = Field(
         default=3000,
@@ -25,7 +25,7 @@ class NavigationConfig(BaseModel):
     use_body_clearance: bool = Field(
         default=False,
         title="Use measured body envelope",
-        description="Use a conservative circle enclosing the body about the rear axle for planning and simulation collisions. Requires all body measurements and a backend restart.",
+        description="Use a conservative circle enclosing the body about the rear axle for planning and simulation collisions. Requires all body measurements.",
     )
     body_length_m: Optional[float] = Field(
         default=None,

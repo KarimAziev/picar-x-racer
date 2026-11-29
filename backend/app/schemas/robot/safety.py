@@ -12,7 +12,7 @@ class LidarSafetyConfig(BaseModel):
 
     enabled: EnabledField = Field(
         default=False,
-        description="Use LiDAR to slow or stop near obstacles. Requires Motion control, LiDAR, and both distance limits below. Restart the backend after enabling.",
+        description="Use LiDAR to slow or stop near obstacles. Requires Motion control, LiDAR, and both distance limits below.",
     )
     front_half_angle_deg: Annotated[
         float,

@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import FastAPI
@@ -65,6 +66,34 @@ class TestControlLifespanSafety(unittest.IsolatedAsyncioTestCase):
                         "app.util.solve_lifespan.solve_lifespan",
                         return_value=dependencies,
                     ),
+                    patch(
+                        "app.api.robot_runtime.RobotRuntime",
+                        return_value=SimpleNamespace(
+                            services=SimpleNamespace(
+                                **dict.fromkeys(
+                                    (
+                                        "motion",
+                                        "steering",
+                                        "odometry",
+                                        "sensors",
+                                        "safety",
+                                        "mapping",
+                                        "planning",
+                                        "execution",
+                                        "mission",
+                                        "relative",
+                                        "simulation",
+                                        "pose",
+                                        "scan_matching",
+                                    )
+                                )
+                            ),
+                            merge=AsyncMock(),
+                            save=AsyncMock(),
+                        ),
+                    ),
+                    patch("app.api.robot_deps.get_navigation_planning_service"),
+                    patch("app.api.robot_deps.get_selectable_drive_hardware"),
                     patch("app.control_server.BatteryService", return_value=battery),
                     patch(
                         "app.control_server.AuxiliarySensorService",

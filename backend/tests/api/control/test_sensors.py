@@ -7,7 +7,7 @@ from unittest.mock import Mock, AsyncMock
 from app.schemas.autonomy import SensorPublisherStatus
 from app.services.autonomy import LocalizationSensorService
 from app.schemas.robot.config import HardwareConfig
-from app.api import robot_deps
+from app.api import robot_deps, runtime_deps
 from app.api.control.sensors import (
     _close_telemetry_websocket,
     _require_mapping_service,
@@ -131,9 +131,9 @@ class LidarRestartRouteTests(unittest.IsolatedAsyncioTestCase):
         control_app.dependency_overrides[robot_deps.get_config_manager] = (
             lambda: self.manager
         )
-        control_app.dependency_overrides[robot_deps.get_localization_sensor_service] = (
-            lambda: self.service
-        )
+        control_app.dependency_overrides[
+            runtime_deps.get_localization_sensor_service
+        ] = lambda: self.service
         self.client = AsyncClient(
             transport=ASGITransport(app=control_app), base_url="http://testserver"
         )
@@ -175,17 +175,17 @@ class MappingSessionRouteTests(unittest.IsolatedAsyncioTestCase):
             ),
             max_odometry_age_seconds=0.1,
         )
-        control_app.dependency_overrides[robot_deps.get_local_mapping_service] = (
+        control_app.dependency_overrides[runtime_deps.get_local_mapping_service] = (
             lambda: self.service
         )
         control_app.dependency_overrides[
-            robot_deps.get_navigation_execution_service
+            runtime_deps.get_navigation_execution_service
         ] = lambda: None
         mission = Mock()
         mission.running = False
-        control_app.dependency_overrides[robot_deps.get_navigation_mission_service] = (
-            lambda: mission
-        )
+        control_app.dependency_overrides[
+            runtime_deps.get_navigation_mission_service
+        ] = lambda: mission
         # All requests must share the bus event loop, just like the real server.
         self.client = AsyncClient(
             transport=ASGITransport(app=control_app), base_url="http://testserver"
@@ -211,7 +211,7 @@ class MappingSessionRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reset.json()["state"], "idle")
 
     async def test_rejects_action_when_mapping_is_disabled(self) -> None:
-        control_app.dependency_overrides[robot_deps.get_local_mapping_service] = (
+        control_app.dependency_overrides[runtime_deps.get_local_mapping_service] = (
             lambda: None
         )
 
@@ -224,7 +224,7 @@ class MappingSessionRouteTests(unittest.IsolatedAsyncioTestCase):
         navigation = Mock()
         navigation.running = True
         control_app.dependency_overrides[
-            robot_deps.get_navigation_execution_service
+            runtime_deps.get_navigation_execution_service
         ] = lambda: navigation
 
         response = await self.client.post("/px/api/map/session/start")
@@ -239,9 +239,9 @@ class MappingSessionRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejects_start_while_navigation_mission_is_active(self) -> None:
         mission = Mock()
         mission.running = True
-        control_app.dependency_overrides[robot_deps.get_navigation_mission_service] = (
-            lambda: mission
-        )
+        control_app.dependency_overrides[
+            runtime_deps.get_navigation_mission_service
+        ] = lambda: mission
 
         response = await self.client.post("/px/api/map/session/start")
 
