@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MappingSetupGuide from "@/features/autonomy/components/MappingSetupGuide.vue";
 import { useRobotStore } from "@/features/settings/stores";
 import {
+  directManualSettings,
   mappingRequirements,
   mappingSettings,
 } from "@/features/autonomy/mappingSetup";
@@ -17,9 +18,7 @@ let root: HTMLElement;
 let store: ReturnType<typeof useRobotStore>;
 const open = vi.fn();
 async function flush() {
-  await Promise.resolve();
-  await nextTick();
-  await Promise.resolve();
+  for (let i = 0; i < 12; i++) await Promise.resolve();
   await nextTick();
 }
 function measurements() {
@@ -102,7 +101,7 @@ describe("mapping setup", () => {
     expect(store.data.lidar_safety).toEqual(before.lidar_safety);
     expect(store.data.motors).toEqual(before.motors);
     expect(root.textContent).toContain("Mapping settings saved");
-    expect(root.textContent).toContain("Restart the robot application");
+    expect(root.textContent).toContain("restart the robot application");
   });
   it("leaves saved settings unchanged when the save fails", async () => {
     measurements();
@@ -122,6 +121,110 @@ describe("mapping setup", () => {
     const result = await store.enableMapping(store.data);
     expect(result.ok).toBe(false);
     expect(patch).not.toHaveBeenCalled();
+  });
+  it("switches to direct drive in one save and keeps calibration and sensors", async () => {
+    measurements();
+    Object.assign(store.data, mappingSettings(toRaw(store.data)));
+    store.data.lidar_safety.enabled = true;
+    store.data.pose_estimation.enabled = true;
+    store.data.pose_estimation.occupancy_map_scan_matching.enabled = true;
+    store.data.calibration_progress = {
+      speed: { "motion_control.max_forward_speed_mps": 0.15 },
+      stopping: {
+        "lidar_safety.stop_distance_m": store.data.lidar_safety.stop_distance_m,
+      },
+    };
+    const before = structuredClone(toRaw(store.data));
+    await flush();
+    expect(root.textContent).toContain(
+      "Switching turns off mapping and automatic LiDAR stops",
+    );
+    const button = [...root.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Use direct manual drive"),
+    )!;
+    button.click();
+    await flush();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch).toHaveBeenCalledWith(
+      "px/api/settings/config",
+      directManualSettings(before),
+    );
+    for (const key of [
+      "motion_control",
+      "ackermann_odometry",
+      "local_mapping",
+      "lidar_safety",
+      "coherent_simulation",
+      "pose_estimation",
+    ] as const) {
+      expect(store.data[key].enabled).toBe(false);
+      expect(store.data[key]).toMatchObject({
+        ...before[key],
+        enabled: false,
+        ...(key === "pose_estimation"
+          ? {
+              occupancy_map_scan_matching: {
+                ...before.pose_estimation.occupancy_map_scan_matching,
+                enabled: false,
+              },
+            }
+          : {}),
+      });
+    }
+    expect(store.data.calibration_progress).toEqual(
+      before.calibration_progress,
+    );
+    expect(store.data.localization_sensors).toEqual(
+      before.localization_sensors,
+    );
+    expect(store.data.motors).toEqual(before.motors);
+    expect(root.textContent).toContain("Direct manual drive settings saved");
+    expect(root.textContent).toContain("Enable mapping");
+    await store.enableMapping(store.data);
+    expect(store.data.motion_control.max_forward_speed_mps).toBe(0.15);
+    expect(store.data.ackermann_odometry.wheel_radius_m).toBe(0.033);
+    expect(store.data.local_mapping.enabled).toBe(true);
+    expect(store.data.lidar_safety.enabled).toBe(true);
+  });
+  it("keeps calibrated drive enabled when switching fails", async () => {
+    measurements();
+    Object.assign(store.data, mappingSettings(toRaw(store.data)));
+    const before = structuredClone(toRaw(store.data));
+    patch.mockRejectedValue(new Error("Connection lost"));
+    await flush();
+    [...root.querySelectorAll("button")]
+      .find((b) => b.textContent?.includes("Use direct manual drive"))!
+      .click();
+    await flush();
+    expect(store.data).toEqual(before);
+    expect(root.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+    expect(root.textContent).not.toContain(
+      "Direct manual drive settings saved",
+    );
+  });
+  it("disables simulation and its pose correction together", () => {
+    store.data.coherent_simulation.enabled = true;
+    store.data.pose_estimation.enabled = true;
+    store.data.pose_estimation.simulation_scan_matching.enabled = true;
+    const patch = directManualSettings(store.data);
+    expect(patch.coherent_simulation?.enabled).toBe(false);
+    expect(patch.pose_estimation?.enabled).toBe(false);
+    expect(patch.pose_estimation?.simulation_scan_matching.enabled).toBe(false);
+    expect(patch.pose_estimation?.occupancy_map_scan_matching.enabled).toBe(
+      false,
+    );
+  });
+  it("offers direct drive when motion control was unchecked before its dependencies", async () => {
+    store.data.motion_control.enabled = false;
+    store.data.local_mapping.enabled = true;
+    await flush();
+    [...root.querySelectorAll("button")]
+      .find((b) => b.textContent?.includes("Use direct manual drive"))!
+      .click();
+    await flush();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(store.data.local_mapping.enabled).toBe(false);
+    expect(store.data.motion_control.enabled).toBe(false);
   });
   it("uses simulation without enabling physical encoders", () => {
     measurements();

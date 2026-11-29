@@ -1,5 +1,6 @@
 import type { Data } from "@/features/settings/stores/robot";
 import { isNumber } from "@/util/guards";
+import { guideProgress } from "@/features/calibration/progress";
 
 export function mappingRequirements(data: Data) {
   const positive = (value: number | null) =>
@@ -45,6 +46,12 @@ export function mappingSettings(data: Data): Partial<Data> {
     motion_control: { ...data.motion_control, enabled: true },
     ackermann_odometry: { ...data.ackermann_odometry, enabled: true },
     local_mapping: { ...data.local_mapping, enabled: true },
+    lidar_safety: {
+      ...data.lidar_safety,
+      enabled:
+        data.lidar_safety.enabled ||
+        guideProgress(data, "stopping").state === "complete",
+    },
     localization_sensors: {
       ...data.localization_sensors,
       lidar: { ...data.localization_sensors.lidar, enabled: true },
@@ -53,6 +60,28 @@ export function mappingSettings(data: Data): Partial<Data> {
         enabled:
           !data.coherent_simulation.enabled ||
           data.localization_sensors.encoder.enabled,
+      },
+    },
+  };
+}
+
+export function directManualSettings(data: Data): Partial<Data> {
+  return {
+    motion_control: { ...data.motion_control, enabled: false },
+    ackermann_odometry: { ...data.ackermann_odometry, enabled: false },
+    local_mapping: { ...data.local_mapping, enabled: false },
+    lidar_safety: { ...data.lidar_safety, enabled: false },
+    coherent_simulation: { ...data.coherent_simulation, enabled: false },
+    pose_estimation: {
+      ...data.pose_estimation,
+      enabled: false,
+      simulation_scan_matching: {
+        ...data.pose_estimation.simulation_scan_matching,
+        enabled: false,
+      },
+      occupancy_map_scan_matching: {
+        ...data.pose_estimation.occupancy_map_scan_matching,
+        enabled: false,
       },
     },
   };

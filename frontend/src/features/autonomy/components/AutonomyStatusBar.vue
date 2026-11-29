@@ -56,7 +56,7 @@
 
     <div class="flex flex-wrap items-center justify-end gap-2">
       <Button
-        v-if="effectiveRobotMode !== 'manual'"
+        v-if="controller.motionControlEnabled && effectiveRobotMode !== 'manual'"
         label="Arm manual"
         icon="pi pi-play"
         size="small"
@@ -64,7 +64,7 @@
         @click="controller.setRobotMode('manual')"
       />
       <Button
-        v-else
+        v-else-if="controller.motionControlEnabled"
         label="Disarm"
         icon="pi pi-stop"
         severity="secondary"
@@ -144,7 +144,7 @@ const effectiveRobotMode = computed(() =>
 );
 
 const modeLabel = computed(() => {
-  if (!controller.motionControlEnabled) return "Legacy control";
+  if (!controller.motionControlEnabled) return "Direct manual drive";
   return `Mode: ${effectiveRobotMode.value}`;
 });
 

@@ -1,16 +1,27 @@
 <template>
   <section
-    class="rounded-lg border border-blue-300 bg-blue-50 p-4 text-left text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100"
+    class="rounded-lg border border-blue-300 bg-blue-50 p-4 text-left text-[14px] leading-relaxed text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100"
     aria-label="Mapping setup"
   >
     <h2 class="font-semibold">
-      {{ enabled ? "Mapping is enabled" : "Set up mapping" }}
+      {{
+        enabled
+          ? "Mapping is enabled"
+          : data.motion_control.enabled
+            ? "Set up mapping"
+            : "Direct manual drive"
+      }}
     </h2>
     <p v-if="saved" class="mt-2" role="status">
-      Mapping settings saved. Restart the robot application, then start a
-      mapping session.
+      {{
+        saved === "mapping"
+          ? "Mapping settings saved."
+          : "Direct manual drive settings saved."
+      }}
+      Save any map you want to keep, then restart the robot application to apply
+      these settings.
     </p>
-    <template v-else-if="!enabled">
+    <template v-if="!enabled">
       <p class="mt-2">
         Use your measured speeds, wheel dimensions and connected sensors to
         build a map.
@@ -31,15 +42,18 @@
           Your measurements are ready. Enable mapping to save the sensor, motion
           control and wheel tracking settings together.
         </p>
+        <p v-if="mappingSettings(data).lidar_safety?.enabled" class="mt-2">
+          Automatic LiDAR stops will be enabled too.
+        </p>
         <button
           type="button"
-          class="mt-3 rounded bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50"
+          class="mt-3 min-h-[44px] rounded bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50"
           :disabled="store.loading"
           @click="enable"
         >
           {{ store.loading ? "Saving…" : "Enable mapping" }}
         </button>
-        <p class="mt-2 text-xs">
+        <p class="mt-2 text-[12px]">
           The robot stays still. Restart the robot application after saving.
         </p>
       </template>
@@ -48,6 +62,28 @@
       Start a mapping session in the Autonomy workspace. Restart the robot
       application first if you have just enabled mapping.
     </p>
+    <div
+      v-if="hasManagedFeatures"
+      class="mt-4 border-t border-blue-300 pt-4 dark:border-blue-800"
+    >
+      <h3 class="font-semibold">Just drive</h3>
+      <p class="mt-2">
+        Control motor power directly, including above the calibrated range.
+        Switching turns off mapping and automatic LiDAR stops. Your measurements
+        are kept.
+      </p>
+      <button
+        type="button"
+        class="mt-3 min-h-[44px] rounded border border-blue-600 px-4 py-2 font-semibold disabled:opacity-50"
+        :disabled="store.loading"
+        @click="enableDirectDrive"
+      >
+        Use direct manual drive
+      </button>
+      <p class="mt-2 text-[12px]">
+        Save any map you want to keep before restarting the robot application.
+      </p>
+    </div>
     <p v-if="error" class="mt-3" role="alert">{{ error }}</p>
     <details class="mt-4">
       <summary class="cursor-pointer font-semibold">
@@ -70,14 +106,16 @@
             >
               {{ step.title }}
             </button>
-            <span class="ml-2 text-xs">{{
+            <span class="ml-2 text-[12px]">{{
               step.enabled ? "Switched on" : "Switched off"
             }}</span>
-            <p class="mt-1 text-xs leading-relaxed">{{ step.description }}</p>
+            <p class="mt-1 text-[12px] leading-relaxed">
+              {{ step.description }}
+            </p>
           </div>
         </li>
       </ol>
-      <details class="mt-3 text-xs">
+      <details class="mt-3 text-[12px]">
         <summary class="cursor-pointer font-semibold">
           Using a virtual robot?
         </summary>
@@ -103,7 +141,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRobotStore } from "@/features/settings/stores";
-import { mappingRequirements } from "@/features/autonomy/mappingSetup";
+import {
+  mappingRequirements,
+  mappingSettings,
+} from "@/features/autonomy/mappingSetup";
 import type { Data } from "@/features/settings/stores/robot";
 
 const props = defineProps<{ data: Data }>();
@@ -111,8 +152,23 @@ defineEmits<{ "open-section": [section: string] }>();
 
 const store = useRobotStore();
 const error = ref("");
-const saved = ref(false);
+const saved = ref<"mapping" | "direct" | null>(null);
 const requirements = computed(() => mappingRequirements(props.data));
+const hasManagedFeatures = computed(
+  () =>
+    (
+      [
+        "motion_control",
+        "ackermann_odometry",
+        "local_mapping",
+        "lidar_safety",
+        "coherent_simulation",
+        "pose_estimation",
+      ] as const
+    ).some((section) => props.data[section].enabled) ||
+    props.data.pose_estimation.simulation_scan_matching.enabled ||
+    props.data.pose_estimation.occupancy_map_scan_matching.enabled,
+);
 const enabled = computed(
   () =>
     props.data.motion_control.enabled &&
@@ -124,8 +180,16 @@ const enabled = computed(
 );
 async function enable() {
   error.value = "";
+  saved.value = null;
   const result = await store.enableMapping(props.data);
-  if (result.ok) saved.value = true;
+  if (result.ok) saved.value = "mapping";
+  else error.value = result.error;
+}
+async function enableDirectDrive() {
+  error.value = "";
+  saved.value = null;
+  const result = await store.enableDirectManualDrive(props.data);
+  if (result.ok) saved.value = "direct";
   else error.value = result.error;
 }
 

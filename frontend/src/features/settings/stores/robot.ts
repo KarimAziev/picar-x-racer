@@ -7,6 +7,7 @@ import { robotApi } from "@/api";
 import { robotSettingsError } from "@/features/settings/robotErrors";
 import type { CalibrationProgress } from "@/features/calibration/progress";
 import {
+  directManualSettings,
   mappingRequirements,
   mappingSettings,
 } from "@/features/autonomy/mappingSetup";
@@ -737,7 +738,12 @@ export const useStore = defineStore("robot", {
           error: missing.map((item) => item.title).join(". "),
         } as const;
       }
-      const patch = mappingSettings(data);
+      return this.saveDriveSettings(mappingSettings(data));
+    },
+    async enableDirectManualDrive(data: Data) {
+      return this.saveDriveSettings(directManualSettings(data));
+    },
+    async saveDriveSettings(patch: Partial<Data>) {
       try {
         this.loading = true;
         const response = await robotApi.patch<Partial<Data>>(
