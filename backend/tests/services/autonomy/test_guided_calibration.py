@@ -454,7 +454,78 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertAlmostEqual(trial.distance_per_tick_m or 0, 0.001)
                 else:
-                    with self.assertRaisesRegex(CalibrationError, "reversed"):
+                    with self.assertRaisesRegex(CalibrationError, "backward movement"):
+                        self.service.analyze(
+                            session, CalibrationFinish(measured_distance_m=1)
+                        )
+
+    def test_distance_tolerates_stationary_jitter_throughout_magnetic_trials(self):
+        for sensor in (
+            AS5048AEncoderConfig(role="rear_axle_average"),
+            AS5600LEncoderConfig(role="rear_axle_average"),
+        ):
+            with self.subTest(driver=sensor.driver):
+                self.config.localization_sensors.encoder.sensors = [sensor]
+                session = self.session()
+                samples = [453688]
+                for offset in (0, 500, 1000):
+                    samples.extend(
+                        453688 + offset + jitter
+                        for jitter in [0, 5, 1, -3, -9, 0, 9, 0, -9, 0] * 20
+                    )
+                session.observations = [
+                    observation(10 + i * 0.05, ticks=value)
+                    for i, value in enumerate(samples)
+                ]
+                trial = self.service.analyze(
+                    session, CalibrationFinish(measured_distance_m=1)
+                )
+                self.assertTrue(trial.accepted)
+                self.assertAlmostEqual(trial.distance_per_tick_m or 0, 0.001)
+
+    def test_distance_reversal_allowance_scales_with_trial_counts(self):
+        session = self.session()
+        for excursion, accepted in ((100, True), (101, False)):
+            with self.subTest(excursion=excursion):
+                # Small individual negative steps must still expose a real reversal.
+                samples = [0, 5000, *range(4999, 5000 - excursion - 1, -1), 10000]
+                session.observations = [
+                    observation(10 + i * 0.05, ticks=value)
+                    for i, value in enumerate(samples)
+                ]
+                if accepted:
+                    trial = self.service.analyze(
+                        session, CalibrationFinish(measured_distance_m=1)
+                    )
+                    self.assertAlmostEqual(trial.distance_per_tick_m or 0, 0.0001)
+                else:
+                    with self.assertRaisesRegex(CalibrationError, "backward movement"):
+                        self.service.analyze(
+                            session, CalibrationFinish(measured_distance_m=1)
+                        )
+
+    def test_distance_checks_each_wheel_with_its_own_noise_allowance(self):
+        self.config.localization_sensors.encoder.sensors = [
+            AS5600LEncoderConfig(role="right_wheel"),
+            AS5048AEncoderConfig(role="left_wheel"),
+        ]
+        for right_excursion, accepted in ((18, True), (19, False)):
+            with self.subTest(right_excursion=right_excursion):
+                session = self.session()
+                session.observations = [
+                    Observation(10 + i * 0.05, ticks, i, None, None, None, None, None)
+                    for i, ticks in enumerate(
+                        [(0, 0), (500, 500), (477, 500 - right_excursion), (1000, 1000)]
+                    )
+                ]
+                if accepted:
+                    self.assertTrue(
+                        self.service.analyze(
+                            session, CalibrationFinish(measured_distance_m=1)
+                        ).accepted
+                    )
+                else:
+                    with self.assertRaisesRegex(CalibrationError, "backward movement"):
                         self.service.analyze(
                             session, CalibrationFinish(measured_distance_m=1)
                         )

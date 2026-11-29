@@ -761,13 +761,20 @@ class GuidedCalibrationService:
                 raise CalibrationError(
                     "Left and right wheels disagree by more than 10%. Keep the wheels straight and check for slipping."
                 )
-            for trace, limit in zip(traces, limits):
+            for trace, limit, delta in zip(traces, limits, deltas):
+                # Magnetic readings can fluctuate by +/-9 counts at rest. Allow
+                # that full excursion and up to 1% of the measured travel, below
+                # the 5% repeatability tolerance. Use net counts for distance;
+                # summing only positive steps would turn jitter into travel.
+                reversal_limit = max(limit, 18, delta * 0.01) if limit else 0
                 peak = trace[0]
                 for ticks in trace:
                     peak = max(peak, ticks)
-                    if peak - ticks > limit:
+                    if peak - ticks > reversal_limit:
                         raise CalibrationError(
-                            "The wheels reversed during measurement. Repeat in one forward direction."
+                            "Wheel readings show backward movement beyond the noise allowance. "
+                            "Repeat in one forward direction; if the robot did not reverse, "
+                            "check the encoder readings for instability."
                         )
             return self._trial(
                 session,
