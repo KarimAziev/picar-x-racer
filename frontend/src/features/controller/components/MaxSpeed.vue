@@ -16,7 +16,9 @@
           @click="handleIncMaxSpeed"
           ><template #icon>&#43;</template></ButtonIcon
         >
-        <span class="relative">{{ slotProps.value }} </span></span
+        <span class="relative inline-block w-[4ch] text-right tabular-nums"
+          >{{ slotProps.value }}
+        </span></span
       >
     </template>
   </InfoItem>
@@ -26,14 +28,12 @@
 import { computed } from "vue";
 import InfoItem from "@/ui/InfoItem.vue";
 import ButtonIcon from "@/ui/ButtonIcon.vue";
-import { useControllerStore, MIN_SPEED } from "@/features/controller/store";
-import { useRobotStore } from "@/features/settings/stores";
+import { useControllerStore } from "@/features/controller/store";
 
 const store = useControllerStore();
-const robotStore = useRobotStore();
 const maxSpeed = computed(() => store.maxSpeed);
-const decDisabled = computed(() => maxSpeed.value <= MIN_SPEED);
-const incDisabled = computed(() => maxSpeed.value >= robotStore.maxSpeed);
+const decDisabled = computed(() => !store.canDecreaseMaxSpeed);
+const incDisabled = computed(() => !store.canIncreaseMaxSpeed);
 
 const handleDecMaxSpeed = () => {
   store.decreaseMaxSpeed();

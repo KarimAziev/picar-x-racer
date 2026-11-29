@@ -1,10 +1,10 @@
 <template>
   <div
     :class="[
-      'absolute flex flex-col items-start right-0 bottom-0 gap-x-1.5',
+      'absolute flex flex-col right-0 bottom-0 gap-x-1.5',
       isMobile
-        ? 'top-10 left-2 w-[40%] sm:w-[150px] md:w-[200px] lg:w-[220px]'
-        : '',
+        ? 'items-start top-10 left-2 w-[40%] sm:w-[150px] md:w-[200px] lg:w-[220px]'
+        : 'w-[300px] max-w-full max-h-full items-end overflow-y-auto overflow-x-hidden',
     ]"
   >
     <slot></slot>

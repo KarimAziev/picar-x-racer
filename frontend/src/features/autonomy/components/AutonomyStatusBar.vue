@@ -1,8 +1,8 @@
 <template>
   <header
-    class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-surface-200 bg-surface-0/95 px-3 py-2 shadow-sm dark:border-surface-700 dark:bg-surface-900/95"
+    class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border border-surface-200 bg-surface-0/95 px-3 py-2 shadow-sm dark:border-surface-700 dark:bg-surface-900/95"
   >
-    <div class="flex min-w-0 flex-wrap items-center gap-2">
+    <div class="flex min-w-0 items-center gap-2">
       <Button
         label="Home"
         aria-label="Return to default camera driving view"
@@ -12,12 +12,17 @@
         outlined
         @click="router.push('/')"
       />
-      <div class="mr-1 min-w-0">
+      <div class="mr-1 hidden min-w-0 sm:block">
         <div class="truncate text-sm font-semibold">Autonomy workspace</div>
         <div class="text-[0.68rem] text-surface-500 dark:text-surface-400">
           Manual mapping and runtime diagnostics
         </div>
       </div>
+    </div>
+    <div
+      class="runtime-status col-span-2 row-start-2 flex h-[44px] min-w-0 items-center gap-2 overflow-x-auto whitespace-nowrap text-xs tabular-nums"
+      aria-label="Robot status"
+    >
       <Tag :severity="modeSeverity" :value="modeLabel" />
       <Tag
         :severity="controlConnected ? 'success' : 'secondary'"
@@ -40,24 +45,37 @@
         :severity="mappingSeverity"
         :value="`Map: ${telemetry.mappingSession.state}`"
       />
-      <Tag severity="info" :value="commandLabel" />
-      <Tag v-if="poseLabel" severity="secondary" :value="poseLabel" />
+      <Tag severity="info" :value="commandLabel" :title="commandLabel" />
+      <Tag
+        v-if="poseLabel"
+        severity="secondary"
+        :value="poseLabel"
+        :title="poseLabel"
+      />
       <Tag
         v-if="motionReason"
         :severity="commandActive ? 'warning' : 'secondary'"
         :value="`Reason: ${motionReason}`"
+        :title="motionReason"
       />
       <Tag
         v-if="safetyLabel"
         :severity="safetyBlocked ? 'danger' : 'success'"
         :value="safetyLabel"
+        :title="safetyLabel"
       />
     </div>
 
-    <div class="flex flex-wrap items-center justify-end gap-2">
+    <div
+      class="control-actions col-start-2 row-start-1 flex items-center justify-end gap-2"
+    >
       <Button
-        v-if="controller.motionControlEnabled && effectiveRobotMode !== 'manual'"
+        v-if="
+          controller.motionControlEnabled && effectiveRobotMode !== 'manual'
+        "
         label="Arm manual"
+        aria-label="Arm manual"
+        title="Arm manual"
         icon="pi pi-play"
         size="small"
         :disabled="!canChangeNormalMode"
@@ -66,6 +84,8 @@
       <Button
         v-else-if="controller.motionControlEnabled"
         label="Disarm"
+        aria-label="Disarm"
+        title="Disarm"
         icon="pi pi-stop"
         severity="secondary"
         size="small"
@@ -75,6 +95,8 @@
       <Button
         v-if="controller.emergencyStopActive"
         label="Clear E-stop"
+        aria-label="Clear E-stop"
+        title="Clear E-stop"
         icon="pi pi-unlock"
         severity="warning"
         size="small"
@@ -84,6 +106,8 @@
       <Button
         v-if="controller.motionFault"
         label="Clear fault"
+        aria-label="Clear fault"
+        title="Clear fault"
         icon="pi pi-wrench"
         severity="warning"
         size="small"
@@ -92,6 +116,8 @@
       />
       <Button
         label="E-stop"
+        aria-label="E-stop"
+        title="E-stop"
         icon="pi pi-exclamation-triangle"
         severity="danger"
         size="small"
@@ -251,3 +277,24 @@ const disarm = () => {
   controller.setRobotMode("disarmed");
 };
 </script>
+
+<style scoped>
+.runtime-status :deep(.p-tag) {
+  flex: 0 0 auto;
+  max-width: min(100%, 48ch);
+  font-size: 12px;
+}
+.runtime-status :deep(.p-tag-label) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  header :deep(.p-button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .control-actions :deep(.p-button-label) {
+    display: none;
+  }
+}
+</style>

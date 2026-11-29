@@ -12,7 +12,7 @@ from app.schemas.robot.config import HardwareConfig
 from app.schemas.settings import Settings
 from app.services.autonomy.actuation import DriveDirection, LinearActuatorTranslator
 from app.services.autonomy.messages import MotionIntent, MotionSource, RobotMode
-from app.types.car import CarServiceBroadcastPayload, CarServiceState
+from app.types.car import CarServiceBroadcastPayload, CarServiceState, PicarState
 from fastapi import WebSocket
 from robot_hat import constrain
 from robot_hat.services.motor_service import MotorServiceDirection
@@ -115,21 +115,31 @@ class CarService:
         self._desired_steering_degrees = 0.0
         self.servo_tuning_active = False
         self._resume_motion_after_tuning = False
+        self._state_broadcast_task: Union[asyncio.Task[None], None] = None
 
     @property
     def motion_control_enabled(self) -> bool:
         return self.motion_control_service is not None
 
-    def _current_drive_state(self) -> tuple[MotorServiceDirection, int, float]:
+    def _current_drive_state(
+        self, hardware_state: PicarState | None = None
+    ) -> tuple[MotorServiceDirection, int, float]:
         """Return the authoritative applied drive state for control continuity."""
 
         motion_service = self.motion_control_service
         applied = motion_service.applied_command if motion_service else None
-        if applied is None or getattr(self, "servo_tuning_active", False):
+        if (
+            applied is None
+            or not motion_service
+            or not motion_service.simulation_enabled
+            or self.px.calibration_active
+            or getattr(self, "servo_tuning_active", False)
+        ):
+            state = hardware_state if hardware_state is not None else self.px.state
             return (
-                cast(MotorServiceDirection, self.px.state["direction"]),
-                int(self.px.state["speed"]),
-                float(self.px.state["steering_servo_angle"]),
+                state["direction"],
+                int(state["speed"]),
+                float(state["steering_servo_angle"]),
             )
         direction_by_drive_state = {
             DriveDirection.STOPPED: 0,
@@ -158,8 +168,81 @@ class CarService:
     def refresh_settings(self, data: Dict[str, Any]) -> None:
         self.app_settings = Settings(**data)
 
-    async def broadcast(self) -> None:
-        await self.connection_manager.broadcast_json(self.broadcast_payload)
+    @property
+    def allowed_speed_levels(self) -> list[int]:
+        """Manual power presets supported in both driving directions."""
+        maximum = min(
+            (motor.max_speed for motor in self.config.motors if motor.enabled),
+            default=100,
+        )
+        motion = self.motion_control_service
+        if motion:
+            calibration = motion.actuation_calibration
+            maximum = min(
+                maximum,
+                calibration.max_forward_command,
+                calibration.max_reverse_command,
+            )
+            curves = [calibration.forward_speed_curve, calibration.reverse_speed_curve]
+            measured = [curve for curve in curves if curve]
+            if measured:
+                minimum = max(curve[0][0] for curve in measured)
+                maximum = min(maximum, *(curve[-1][0] for curve in measured))
+                return sorted(
+                    {
+                        power
+                        for curve in measured
+                        for power, _ in curve
+                        if minimum <= power <= maximum
+                    }
+                )
+        return sorted(
+            set(range(10, maximum + 1, 10)) | ({maximum} if maximum > 0 else set())
+        )
+
+    def _allowed_speed(self, requested: int) -> int:
+        levels = self.allowed_speed_levels
+        return max(
+            (level for level in levels if level <= requested),
+            default=levels[0] if levels else 0,
+        )
+
+    @property
+    def manual_speed_limit(self) -> int:
+        return self._allowed_speed(self.max_speed or 0)
+
+    def start_state_broadcast(self) -> None:
+        """Publish applied state independently of the command's entry point."""
+        task = getattr(self, "_state_broadcast_task", None)
+        if task is None or task.done():
+            self._state_broadcast_task = asyncio.create_task(
+                self._broadcast_state_changes()
+            )
+
+    async def stop_state_broadcast(self) -> None:
+        task = getattr(self, "_state_broadcast_task", None)
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            self._state_broadcast_task = None
+
+    async def _broadcast_state_changes(self) -> None:
+        while True:
+            try:
+                await self.broadcast(only_changed=True)
+            except Exception:
+                _log.exception("Failed to publish robot state")
+            await asyncio.sleep(0.1)
+
+    async def broadcast(self, *, only_changed: bool = False) -> None:
+        lock = getattr(self, "_broadcast_lock", None)
+        if lock is None:
+            lock = self._broadcast_lock = asyncio.Lock()
+        async with lock:
+            payload = await asyncio.to_thread(lambda: self.broadcast_payload)
+            if not only_changed or payload != getattr(self, "_published_state", None):
+                await self.connection_manager.broadcast_json(payload)
+                self._published_state = payload
 
     async def broadcast_calibration(self) -> None:
         await self.connection_manager.broadcast_json(
@@ -187,31 +270,43 @@ class CarService:
         """
         motion_service = self.motion_control_service
         motion_result = motion_service.last_result if motion_service else None
-        direction, speed, steering_angle = self._current_drive_state()
+        hardware_state = self.px.state
+        direction, speed, steering_angle = self._current_drive_state(hardware_state)
         return {
             "speed": speed,
             "direction": direction,
             "servoAngle": steering_angle,
-            "camPan": self.px.state["cam_pan_angle"],
-            "camTilt": self.px.state["cam_tilt_angle"],
-            "maxSpeed": self.max_speed,
+            "camPan": hardware_state["cam_pan_angle"],
+            "camTilt": hardware_state["cam_tilt_angle"],
+            "maxSpeed": self.manual_speed_limit,
+            "allowedSpeedLevels": self.allowed_speed_levels,
             "avoidObstacles": self.avoid_obstacles_mode,
             "distance": self.distance_service.distance,
             "autoMeasureDistanceMode": self.auto_measure_distance_mode,
             "ledBlinking": self.led_blinking,
             "motionControlEnabled": motion_service is not None,
             "servoTuningActive": getattr(self, "servo_tuning_active", False),
-            "robotMode": motion_service.mode.value if motion_service else "legacy",
+            "robotMode": (
+                "calibration"
+                if self.px.calibration_active
+                else motion_service.mode.value if motion_service else "legacy"
+            ),
             "motionGeneration": (
                 motion_service.mode_generation if motion_service else 0
             ),
             "motionReason": (
-                motion_result.command.reason if motion_result is not None else None
+                None
+                if self.px.calibration_active
+                else motion_result.command.reason if motion_result is not None else None
             ),
             "motionSource": (
-                motion_result.command.source.value
-                if motion_result is not None
-                else None
+                "calibration"
+                if self.px.calibration_active
+                else (
+                    motion_result.command.source.value
+                    if motion_result is not None
+                    else None
+                )
             ),
             "emergencyStop": (
                 motion_service.mode == RobotMode.ESTOP if motion_service else False
@@ -625,7 +720,7 @@ class CarService:
         steer = constrain(
             steer, self.px.steering_servo.min_angle, self.px.steering_servo.max_angle
         )
-        speed = max(0, min(min(self.max_speed or 80, speed), 100))
+        speed = max(0, min(min(self.manual_speed_limit, speed), 100))
 
         if self.motion_control_service:
             self._desired_steering_degrees = float(steer)
@@ -804,7 +899,7 @@ class CarService:
                 await asyncio.sleep(0.5)
 
     async def handle_max_speed(self, payload: int) -> None:
-        self.max_speed = payload
+        self.max_speed = self._allowed_speed(payload)
         direction, speed, _ = self._current_drive_state()
         if speed > self.max_speed:
             await self.move(direction, self.max_speed)
@@ -902,30 +997,31 @@ class CarService:
         if not enabled_motors:
             raise ValueError("Motion control requires an enabled motor")
         max_motor_command = min(100, *(motor.max_speed for motor in enabled_motors))
-        configured_max_speed = int(self.max_speed or max_motor_command)
+        configured_max_speed = self.manual_speed_limit
         command_speed = max(
             0,
             min(int(speed), max_motor_command, configured_max_speed),
         )
         motion_config = self.config.motion_control
+        calibration = service.actuation_calibration
         physical_max = (
-            motion_config.max_forward_speed_mps
+            calibration.max_forward_speed_mps
             if direction == 1
-            else motion_config.max_reverse_speed_mps
+            else calibration.max_reverse_speed_mps
         )
         if physical_max is None:
             raise ValueError("Motion control speed calibration is missing")
         curve = (
-            motion_config.forward_speed_curve
+            calibration.forward_speed_curve
             if direction == 1
-            else motion_config.reverse_speed_curve
+            else calibration.reverse_speed_curve
         )
         linear_speed_mps = (
             LinearActuatorTranslator.speed_for_power(
                 command_speed,
                 physical_max,
                 max_motor_command,
-                tuple((point.power_percent, point.speed_mps) for point in curve),
+                curve,
             )
             if direction
             else 0.0
@@ -1042,7 +1138,7 @@ class CarService:
                 errors.append(e)
                 _log.error("Failed to stop hardware for shutdown: %s", e)
 
-            async_handlers = [self._stop_avoid_loop]
+            async_handlers = [self.stop_state_broadcast, self._stop_avoid_loop]
             if self.motion_control_service:
                 async_handlers.append(self.motion_control_service.stop)
             for fn in async_handlers:

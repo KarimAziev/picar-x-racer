@@ -276,6 +276,10 @@ class HardwareController:
         self._write_lock = threading.Lock()
 
     @property
+    def calibration(self) -> ActuationCalibration:
+        return self._translator.calibration
+
+    @property
     def last_command(self) -> Optional[HardwareMotionCommand]:
         return self._last_command
 

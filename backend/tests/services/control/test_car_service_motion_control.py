@@ -1,9 +1,11 @@
+import asyncio
 import json
 import math
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, List, Tuple, Union, cast
+from unittest.mock import AsyncMock
 
 from app.schemas.robot.config import HardwareConfig
 from app.services.autonomy import (
@@ -116,6 +118,86 @@ class TestCarServiceMotionControl(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         await self.motion.set_mode(RobotMode.MANUAL)
         self.hardware.calls.clear()
+
+    async def test_external_actuation_is_broadcast_without_a_control_request(
+        self,
+    ) -> None:
+        broadcaster = AsyncMock()
+        self.car.connection_manager = cast(
+            Any, SimpleNamespace(broadcast_json=broadcaster)
+        )
+        self.car.start_state_broadcast()
+        try:
+            await asyncio.sleep(0.15)
+            broadcaster.reset_mock()
+            self.hardware.calibration_active = True
+            self.hardware.set_dir_servo_angle(17)
+            self.hardware.forward(20)
+            await asyncio.sleep(0.15)
+            payload = broadcaster.call_args.args[0]["payload"]
+            self.assertEqual(payload["servoAngle"], 17)
+            self.assertEqual(payload["speed"], 20)
+            self.assertEqual(payload["robotMode"], "calibration")
+            broadcaster.reset_mock()
+            await asyncio.sleep(0.15)
+            broadcaster.assert_not_called()
+            await self.car.broadcast()
+            self.assertEqual(broadcaster.call_args.args[0]["payload"]["servoAngle"], 17)
+            self.hardware.stop()
+            self.hardware.calibration_active = False
+            await asyncio.sleep(0.15)
+            self.assertEqual(broadcaster.call_args.args[0]["payload"]["speed"], 0)
+        finally:
+            await self.car.stop_state_broadcast()
+        broadcaster.reset_mock()
+        self.hardware.set_dir_servo_angle(-10)
+        await asyncio.sleep(0.15)
+        broadcaster.assert_not_called()
+
+    async def test_watchdog_stop_reaches_broadcast_without_another_request(
+        self,
+    ) -> None:
+        broadcaster = AsyncMock()
+        self.car.connection_manager = cast(
+            Any, SimpleNamespace(broadcast_json=broadcaster)
+        )
+        await self.car.handle_move({"direction": 1, "speed": 50})
+        await self.car.broadcast(only_changed=True)
+        self.assertEqual(broadcaster.call_args.args[0]["payload"]["speed"], 50)
+        await asyncio.sleep(0.3)
+        await self.motion.step()
+        await self.car.broadcast(only_changed=True)
+        self.assertEqual(broadcaster.call_args.args[0]["payload"]["speed"], 0)
+
+    async def test_limit_presets_follow_running_calibration(self) -> None:
+        self.motion = MotionControlService(
+            MotionArbiter(MotionLimits(1, 0.5, math.radians(30))),
+            HardwareController(
+                self.hardware,
+                LinearActuatorTranslator(
+                    ActuationCalibration(
+                        max_forward_speed_mps=1,
+                        max_reverse_speed_mps=0.5,
+                        max_abs_steering_angle_rad=math.radians(30),
+                        forward_speed_curve=((20, 0.1), (30, 0.2), (40, 0.3)),
+                        reverse_speed_curve=((20, 0.1), (30, 0.2)),
+                    )
+                ),
+            ),
+        )
+        self.car.motion_control_service = self.motion
+        self.assertEqual(self.car.current_state["allowedSpeedLevels"], [20, 30])
+        self.assertEqual(self.car.current_state["maxSpeed"], 30)
+        await self.car.handle_max_speed(100)
+        self.assertEqual(self.car.max_speed, 30)
+        await self.car.handle_max_speed(10)
+        self.assertEqual(self.car.max_speed, 20)
+        await self.car.handle_max_speed(25)
+        self.assertEqual(self.car.max_speed, 20)
+        self.car.motion_control_service = None
+        self.assertEqual(self.car.allowed_speed_levels, list(range(10, 101, 10)))
+        await self.car.handle_max_speed(40)
+        self.assertEqual(self.car.current_state["maxSpeed"], 40)
 
     async def test_stop_interrupts_calibration_without_arming_motion(self):
         self.hardware.calibration_active = True

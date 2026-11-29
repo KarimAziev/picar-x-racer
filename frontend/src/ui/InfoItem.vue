@@ -1,12 +1,18 @@
 <template>
-  <div class="flex justify-between items-center select-none" :class="class">
-    <span class="flex-1 font-bold">
+  <div
+    class="flex min-w-0 justify-between items-center gap-2 select-none"
+    :class="class"
+  >
+    <span class="min-w-0 flex-1 truncate font-bold" :title="label">
       <template v-if="$slots.label">
         <slot name="label" :label="label" />
       </template>
-      <template v-else> {{ label }}&nbsp;&nbsp;&nbsp;&nbsp;</template>
+      <template v-else> {{ label }}</template>
     </span>
-    <span class="text-right">
+    <span
+      class="max-w-[65%] shrink-0 truncate text-right tabular-nums whitespace-nowrap"
+      :title="`${value ?? ''}${valueSuffix ?? ''}`"
+    >
       <template v-if="$slots.value">
         <slot name="value" :value="value" />
       </template>

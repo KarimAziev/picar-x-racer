@@ -6,6 +6,7 @@ from typing import Dict, Optional
 from app.core.logger import Logger
 from app.schemas.autonomy import MessageHeader, SteeringState
 from app.services.autonomy.actuation import (
+    ActuationCalibration,
     HardwareController,
     HardwareMotionCommand,
     SelectableDriveHardware,
@@ -80,6 +81,10 @@ class MotionControlService:
     @property
     def last_result(self) -> Optional[ArbitrationResult]:
         return self._last_result
+
+    @property
+    def actuation_calibration(self) -> ActuationCalibration:
+        return self._hardware_controller.calibration
 
     @property
     def applied_command(self) -> Optional[HardwareMotionCommand]:

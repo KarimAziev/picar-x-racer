@@ -54,6 +54,20 @@ Pinia stores are the source of truth for feature state. For detection, keep `Det
 
 Canvas overlays should avoid per-frame layout churn. Keep canvas dimensions stable unless the displayed image size changes, coalesce redraws with `requestAnimationFrame`, and prefer bitmap drawing for dense masks over thousands of individual path operations.
 
+## Live Robot State
+The control WebSocket `update` broadcast is the source of truth for applied motor
+power, servo angles, the active manual power limit, and allowed power levels.
+Commands express intent; gauges must wait for backend state. Physical actuator
+state comes from the hardware adapter, and simulated state comes from the active
+virtual drive. Keep measured encoder speed distinct from commanded motor power.
+
+State publication must cover every actuator writer, including guided calibration,
+servo tuning, autonomous motion, watchdog stops, and emergency stops, without
+requiring another browser command. When adding a control path, test unsolicited
+state updates and reconnect snapshots. Maximum-power shortcuts and buttons use
+the backend's allowed levels; they must not derive a second set from saved form
+values. Live numeric values must not change the height of map headers or gauges.
+
 ## Commit & Pull Request Guidelines
 Recent history follows Conventional Commit prefixes such as `feat:`, `fix:`, `refactor:`, and `style:`. Keep commit subjects short, imperative, and specific, for example `fix: initialize GStreamer with empty args list`. PRs should summarize the behavior change, note hardware impact, list validation steps, and link the relevant issue when one exists. Include screenshots or GIFs for UI, streaming, or camera workflow changes.
 

@@ -9,7 +9,9 @@
     class="portrait:display-hidden"
   >
     <template #extra>
-      <div class="flex flex-col justify-end items-end">
+      <div
+        class="flex flex-col justify-end items-end tabular-nums whitespace-nowrap"
+      >
         <template v-if="encoderCalibrationRequired">
           <div>Encoder:</div>
           <span>Calibration required</span>
@@ -20,7 +22,7 @@
         </template>
         <template v-else-if="distanceStore.speed != null">
           <div>Ultrasonic:</div>
-          <span>{{ distanceStore.speed }} km/h</span>
+          <span>{{ roundToTwoDecimalPlaces(distanceStore.speed) }} km/h</span>
         </template>
         <div>Speed:</div>
         <span>{{ speed }} %</span>

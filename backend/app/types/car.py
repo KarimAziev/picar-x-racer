@@ -19,6 +19,7 @@ class CarServiceState(PicarBaseState):
     camPan: float
     camTilt: float
     maxSpeed: Union[int, None]
+    allowedSpeedLevels: list[int]
     avoidObstacles: bool
     distance: float
     autoMeasureDistanceMode: Union[bool, None]
@@ -35,4 +36,4 @@ class CarServiceState(PicarBaseState):
 
 class CarServiceBroadcastPayload(TypedDict):
     type: str
-    payload: PicarBaseState
+    payload: CarServiceState

@@ -49,6 +49,115 @@ describe("controller motion heartbeat", () => {
     vi.useRealTimers();
   });
 
+  it("waits for backend power levels before enabling limit changes", () => {
+    const store = useControllerStore();
+    store.initializeWebSocket();
+    store.increaseMaxSpeed();
+    store.decreaseMaxSpeed();
+    store.setMaxSpeed(40);
+    expect(store.canIncreaseMaxSpeed).toBe(false);
+    expect(store.canDecreaseMaxSpeed).toBe(false);
+    expect(websocket.send).not.toHaveBeenCalled();
+  });
+
+  it("steps through backend power levels without changing gauges before acknowledgement", () => {
+    const store = useControllerStore();
+    store.initializeWebSocket();
+    websocket.handleMessage?.({
+      type: "update",
+      payload: {
+        ...store.$state,
+        maxSpeed: 20,
+        allowedSpeedLevels: [20, 30, 45],
+        motionControlEnabled: true,
+        robotMode: "manual",
+      },
+    });
+    store.increaseMaxSpeed();
+    expect(websocket.send).toHaveBeenLastCalledWith({
+      action: "setMaxSpeed",
+      payload: 30,
+    });
+    expect(store.maxSpeed).toBe(20);
+    websocket.handleMessage?.({
+      type: "update",
+      payload: {
+        ...store.$state,
+        maxSpeed: 30,
+        allowedSpeedLevels: [20, 30, 45],
+      },
+    });
+    store.increaseMaxSpeed();
+    expect(websocket.send).toHaveBeenLastCalledWith({
+      action: "setMaxSpeed",
+      payload: 45,
+    });
+    store.decreaseMaxSpeed();
+    expect(websocket.send).toHaveBeenLastCalledWith({
+      action: "setMaxSpeed",
+      payload: 20,
+    });
+    store.maxSpeed = 45;
+    websocket.send.mockClear();
+    store.increaseMaxSpeed();
+    expect(store.canIncreaseMaxSpeed).toBe(false);
+    expect(websocket.send).not.toHaveBeenCalled();
+  });
+
+  it("discards pending manual commands when calibration takes control", () => {
+    const store = useControllerStore();
+    store.initializeWebSocket();
+    store.move(20, 1);
+    store.requestedServoAngle = 5;
+    websocket.send.mockClear();
+    websocket.handleMessage?.({
+      type: "update",
+      payload: {
+        ...store.$state,
+        speed: 0,
+        direction: 0,
+        servoAngle: 17,
+        robotMode: "calibration",
+        allowedSpeedLevels: [20, 30],
+      },
+    });
+    expect(store.requestedServoAngle).toBeNull();
+    expect(store.requestedSpeed).toBe(0);
+    expect(store.requestedDirection).toBe(0);
+    expect(store.motionHeartbeat).toBeNull();
+    vi.advanceTimersByTime(500);
+    expect(websocket.send).not.toHaveBeenCalled();
+    expect(store.servoAngle).toBe(17);
+  });
+
+  it("updates all gauges from unsolicited backend state", () => {
+    const store = useControllerStore();
+    store.initializeWebSocket();
+    websocket.handleMessage?.({
+      type: "update",
+      payload: {
+        ...store.$state,
+        speed: 20,
+        direction: -1,
+        servoAngle: 17,
+        camPan: 12,
+        camTilt: -8,
+        robotMode: "calibration",
+        allowedSpeedLevels: [20, 30],
+        maxSpeed: 30,
+      },
+    });
+    expect([
+      store.speed,
+      store.direction,
+      store.servoAngle,
+      store.camPan,
+      store.camTilt,
+    ]).toEqual([20, -1, 17, 12, -8]);
+    expect(store.robotMode).toBe("calibration");
+    expect(websocket.send).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("preserves tuning mode %s after saving", (active) => {
     const store = useControllerStore();
     store.initializeWebSocket();

@@ -4,24 +4,30 @@
     <InfoItem label="Camera Tilt:" :value="camTilt" />
     <InfoItem label="Camera Pan:" :value="camPan" />
     <InfoItem label="Servo Dir:" :value="servoAngle" />
-    <template v-if="steering">
+    <template v-if="robot.data.localization_sensors.steering.enabled">
       <InfoItem
         label="Steering encoder:"
-        :value="formatMetric(steering.sensor_angle_deg, '°')"
+        :value="steering ? formatMetric(steering.sensor_angle_deg, '°') : '—'"
       />
       <InfoItem
         label="Measured steering:"
         :value="
-          isNull(steering.wheel_angle_rad)
-            ? 'Outside calibrated range'
-            : formatMetric((steering.wheel_angle_rad * 180) / Math.PI, '°')
+          !steering
+            ? '—'
+            : isNull(steering.wheel_angle_rad)
+              ? 'Outside calibrated range'
+              : formatMetric((steering.wheel_angle_rad * 180) / Math.PI, '°')
         "
       />
     </template>
     <InfoItem
-      v-if="!isNull(imuYawRateDegPerSecond)"
+      v-if="robot.data.localization_sensors.imu.enabled"
       label="IMU yaw rate:"
-      :value="formatMetric(imuYawRateDegPerSecond, '°/s')"
+      :value="
+        isNull(imuYawRateDegPerSecond)
+          ? '—'
+          : formatMetric(imuYawRateDegPerSecond, '°/s')
+      "
     />
     <template v-for="reading in sensorStore.readings" :key="reading.name">
       <InfoItem
@@ -71,6 +77,7 @@ import Distance from "@/features/controller/components/Distance.vue";
 import AvoidObstacles from "@/features/controller/components/AvoidObstacles.vue";
 import MaxSpeed from "@/features/controller/components/MaxSpeed.vue";
 import { formatDisplayNumber } from "@/util/number";
+import { useRobotStore } from "@/features/settings/stores";
 import { useAuxiliarySensorStore } from "@/features/sensors";
 import { isNull } from "@/util/guards";
 
@@ -78,6 +85,7 @@ import { useEncoderTelemetry } from "@/features/controller/composables/useEncode
 
 const { steering, imuYawRateDegPerSecond } = useEncoderTelemetry();
 const store = useControllerStore();
+const robot = useRobotStore();
 const sensorStore = useAuxiliarySensorStore();
 
 const formatMetric = (value: number, suffix: string) =>

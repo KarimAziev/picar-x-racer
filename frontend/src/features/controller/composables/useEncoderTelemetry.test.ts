@@ -169,12 +169,15 @@ describe("controller encoder telemetry", () => {
     expect(view.imuYawRateDegPerSecond.value).toBeCloseTo(180 / Math.PI);
   });
 
-  it.each([NaN, Infinity, -Infinity])("hides invalid IMU yaw rate %s", (value) => {
-    useRobotStore().data.localization_sensors.imu.enabled = true;
-    const view = mount();
-    imu(value);
-    expect(view.imuYawRateDegPerSecond.value).toBeNull();
-  });
+  it.each([NaN, Infinity, -Infinity])(
+    "hides invalid IMU yaw rate %s",
+    (value) => {
+      useRobotStore().data.localization_sensors.imu.enabled = true;
+      const view = mount();
+      imu(value);
+      expect(view.imuYawRateDegPerSecond.value).toBeNull();
+    },
+  );
 
   it("renders signed IMU yaw rate in degrees per second, including zero", async () => {
     vi.spyOn(useAuxiliarySensorStore(), "fetchReadings").mockResolvedValue();
@@ -189,7 +192,10 @@ describe("controller encoder telemetry", () => {
     expect(container.textContent).not.toContain("IMU yaw rate:");
     config.enabled = true;
     await nextTick();
-    expect(container.textContent).not.toContain("IMU yaw rate:");
+    const row = container.querySelector(
+      '[title="IMU yaw rate:"]',
+    )?.parentElement;
+    expect(row?.textContent).toContain("—");
     imu(-1);
     await nextTick();
     expect(container.textContent).toContain("IMU yaw rate:");
@@ -199,7 +205,11 @@ describe("controller encoder telemetry", () => {
     expect(container.textContent).toContain("0°/s");
     vi.advanceTimersByTime(1000);
     await nextTick();
-    expect(container.textContent).not.toContain("IMU yaw rate:");
+    expect(
+      container.querySelector('[title="IMU yaw rate:"]')?.parentElement,
+    ).toBe(row);
+    expect(row?.textContent).toContain("—");
+    expect(row?.textContent).not.toContain("0°/s");
   });
 
   it("keeps the raw steering bearing when the wheel angle is outside calibration", () => {

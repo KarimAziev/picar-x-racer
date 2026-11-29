@@ -139,6 +139,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 await steering_feedback_service.start()
             except Exception as error:
                 logger.error("Failed to start steering position sensor: %s", error)
+        if robot_service:
+            robot_service.start_state_broadcast()
         if robot_service and motion_control_service:
             await robot_service.start_motion_control()
         if pose_estimator_supervisor:

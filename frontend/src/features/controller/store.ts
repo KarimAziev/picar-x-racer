@@ -51,6 +51,7 @@ export interface UpdatePayloadResponse {
   camPan: number;
   camTilt: number;
   maxSpeed: number;
+  allowedSpeedLevels: number[];
   distance: number;
   avoidObstacles: boolean;
   autoMeasureDistanceMode: boolean;
@@ -119,6 +120,7 @@ export type UpdateCombinedPayload = Partial<{
 }>;
 
 export interface StoreState extends Gauges, Modes {
+  allowedSpeedLevels: number[];
   model: ShallowRef<WebSocketModel> | null;
   motionHeartbeat: ReturnType<typeof setInterval> | null;
   requestedSpeed: number;
@@ -150,6 +152,7 @@ const modes: Modes = {
 
 const defaultState: StoreState = {
   ...defaultGauges,
+  allowedSpeedLevels: [],
   ...modes,
   model: null,
   motionHeartbeat: null,
@@ -173,6 +176,17 @@ export interface WSMessageData {
 
 export const useControllerStore = defineStore("controller", {
   state: (): StoreState => ({ ...defaultState }),
+  getters: {
+    speedLevels(state): number[] {
+      return state.allowedSpeedLevels;
+    },
+    canIncreaseMaxSpeed(): boolean {
+      return this.speedLevels.some((level) => level > this.maxSpeed);
+    },
+    canDecreaseMaxSpeed(): boolean {
+      return this.speedLevels.some((level) => level < this.maxSpeed);
+    },
+  },
   actions: {
     initializeWebSocket() {
       if (this.model?.connected || this.model?.loading) {
@@ -194,8 +208,16 @@ export const useControllerStore = defineStore("controller", {
           case "update": {
             const typedPayload: UpdatePayloadResponse = payload;
             const tuningActive = typedPayload.servoTuningActive ?? false;
-            if (tuningActive !== this.calibrationMode)
+            const modeChanged =
+              typedPayload.robotMode !== this.robotMode ||
+              typedPayload.motionGeneration !== this.motionGeneration;
+            if (tuningActive !== this.calibrationMode || modeChanged)
               this.requestedServoAngle = null;
+            if (modeChanged) {
+              this.clearMotionHeartbeat();
+              this.requestedSpeed = 0;
+              this.requestedDirection = 0;
+            }
             this.calibrationMode = tuningActive;
             this.speed = typedPayload.speed;
             this.direction = typedPayload.direction;
@@ -209,6 +231,7 @@ export const useControllerStore = defineStore("controller", {
             this.camTilt = typedPayload.camTilt;
             this.camPan = typedPayload.camPan;
             this.maxSpeed = typedPayload.maxSpeed;
+            this.allowedSpeedLevels = typedPayload.allowedSpeedLevels ?? [];
             this.avoidObstacles = typedPayload.avoidObstacles;
             this.ledBlinking = typedPayload.ledBlinking;
             this.motionControlEnabled = typedPayload.motionControlEnabled;
@@ -397,8 +420,10 @@ export const useControllerStore = defineStore("controller", {
 
     // command workers
     setMaxSpeed(value: number) {
-      const robotStore = useRobotStore();
-      const newValue = constrain(MIN_SPEED, robotStore.maxSpeed, value);
+      const levels = this.speedLevels;
+      if (!levels.length) return;
+      const newValue =
+        levels.filter((level) => level <= value).at(-1) ?? levels[0];
       if (newValue !== this.maxSpeed) {
         this.sendMessage({ action: "setMaxSpeed", payload: newValue });
       }
@@ -560,11 +585,15 @@ export const useControllerStore = defineStore("controller", {
       this.sendMessage({ action: "setRobotMode", payload: mode });
     },
     increaseMaxSpeed() {
-      this.setMaxSpeed(this.maxSpeed + ACCELERATION);
+      const next = this.speedLevels.find((level) => level > this.maxSpeed);
+      if (isNumber(next)) this.setMaxSpeed(next);
     },
 
     decreaseMaxSpeed() {
-      this.setMaxSpeed(this.maxSpeed - ACCELERATION);
+      const previous = this.speedLevels
+        .filter((level) => level < this.maxSpeed)
+        .at(-1);
+      if (isNumber(previous)) this.setMaxSpeed(previous);
     },
 
     resetCamTilt() {
