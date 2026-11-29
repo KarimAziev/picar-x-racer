@@ -1,9 +1,8 @@
 # Localization against an observed map
 
-This milestone adds local LiDAR pose corrections against a paused or finished
-occupancy map. It works with real sensor publishers and coherent simulation.
-Unlike the simulation-reference matcher, it never reads simulator obstacle
-geometry or ground-truth pose. No new robot-hat driver is needed.
+Observed-map localization corrects the robot's estimated pose by matching LiDAR
+scans against a paused or finished occupancy map. It works with real sensors and
+coherent simulation, using the measured map as its reference.
 
 ## Operator workflow
 
@@ -41,9 +40,8 @@ simulator geometry during construction.
 
 ## Configuration
 
-The new block is `pose_estimation.occupancy_map_scan_matching`. It is disabled
-by default and additive: existing schema-version-7 configurations remain valid,
-so this feature does not introduce a version-8 migration.
+Configure observed-map localization under
+`pose_estimation.occupancy_map_scan_matching`. It is disabled by default.
 
 Common settings control local translation/heading search, scan-point sampling,
 maximum mean residual, source-pose freshness, and correction uncertainty.
@@ -76,7 +74,7 @@ event loop with a latest-scan queue.
 - Scan-matching diagnostics identify `occupancy_map` versus `known_world`, expose
   the reference-map sequence and rejected-reference count, and retain rejection
   reasons such as insufficient overlap, ambiguity, or the local search boundary.
-- Session recordings now include mapping-state transitions. Replay can inspect
+- Session recordings include mapping-state transitions. Replay can inspect
   these events and use recorded corrections; it does not rerun this matcher.
 
 ## Limits and follow-up work

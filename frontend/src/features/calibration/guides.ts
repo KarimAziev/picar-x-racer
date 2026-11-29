@@ -13,7 +13,7 @@ export const guides: {
     steps: [
       "Place the robot on a level surface. Use a ruler or tape measure; centimetres are fine.",
       "Measure between the centres of the front and rear axles. Then measure the body including wheels and attached equipment.",
-      "Review the measurements before saving. These describe the robot's size; they do not start movement.",
+      "Review the axle spacing and body dimensions before saving.",
     ],
   },
   {
@@ -31,7 +31,7 @@ export const guides: {
     title: "Straighten the wheels",
     description: "Adjust steering until the front wheels point straight ahead.",
     steps: [
-      "Enable the steering servo and its physical position sensor in Advanced settings. Raise the front wheels off the floor and keep fingers clear of the linkage.",
+      "Enable the steering servo and steering position sensor in Advanced settings. Check that the sensor is reporting readings. Raise the front wheels off the floor and keep fingers clear of the linkage.",
       "Start the trial, then adjust Steering command (°) in small steps until both front wheels point along the chassis.",
       "Wait one second with the wheels steady, record the position, then review and apply it as the straight-ahead position.",
     ],
@@ -51,7 +51,7 @@ export const guides: {
     title: "Encoder distance calibration",
     description: "Roll the robot over a measured distance to calibrate how encoder counts translate into travel distance.",
     steps: [
-      "Enable physical drive encoders in Advanced settings. Mark a straight path of 50–100 cm on a level floor and measure the distance between the marks. Align the rear axle with the first mark before starting.",
+      "Enable Drive encoders in Advanced settings and check that they are reporting readings. Mark a straight path of 50–100 cm on a level floor and measure the distance between the marks. Align the rear axle with the first mark before starting.",
       "Recording is active. Gently roll the robot forward with its wheels straight until the rear axle reaches the second mark. Do not lift or drag it.",
       "Record the trial at the second mark. Repeat at least twice; the system checks that the measurements agree within 5%.",
     ],
@@ -61,7 +61,7 @@ export const guides: {
     title: "Stationary rotation sensor",
     description: "Measure the IMU's reading while the robot is still.",
     steps: [
-      "Enable the physical IMU in Advanced settings. Place the robot on a firm, level surface and let it settle.",
+      "Enable the Inertial measurement unit in Advanced settings and check that it is reporting readings. Place the robot on a firm, level surface and let it settle.",
       "Start recording. Do not touch the robot for at least 4 seconds.",
       "Record two trials and review the measured offset. The system checks that the readings stayed steady.",
     ],
@@ -71,7 +71,7 @@ export const guides: {
     title: "Driving speed",
     description: "Measure real speed at several motor power levels.",
     steps: [
-      "Enable physical LiDAR and drive encoders, a motor and the steering servo. Complete straight-wheel calibration. Face a broad, flat wall and clear the driving path. A camera or detection model is not required.",
+      "Complete Body measurements and Straighten the wheels first. Check that the LiDAR and drive encoders are reporting readings, and that the drive motor and steering servo are enabled in Advanced settings. Position the robot facing a broad, flat wall, with a clear driving path between the robot and the wall.",
       "Hold Drive for at least 2 seconds while the wheels stay straight, then release to stop. Wait one second before recording. Stop well before the boundary. For reverse trials, keep facing the wall and clear the space behind the robot too.",
       "Compare the accepted trials below. Repeat twice at each power level, at two or more levels in both directions. Start low; successful trials unlock steps of up to 10% power. Review the selected trials to see the speeds that will be saved.",
     ],

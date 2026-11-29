@@ -261,7 +261,7 @@ class GuidedCalibrationService:
                 for sensor in config.localization_sensors.encoder.sensors
             ):
                 errors.append(
-                    "Select physical wheel encoders; mock readings cannot calibrate a real robot."
+                    "In Advanced settings > Localization sensors > Drive encoders, select the sensor type installed on the robot."
                 )
         if request.kind in {"speed", "stopping"}:
             nav = config.navigation
@@ -287,7 +287,9 @@ class GuidedCalibrationService:
                     "Face a broad, flat wall with the wheels straight. Wait for a stable LiDAR distance."
                 )
             if config.localization_sensors.lidar.driver == "mock":
-                errors.append("Select a physical LiDAR for powered speed trials.")
+                errors.append(
+                    "In Advanced settings > Localization sensors > LiDAR, select the sensor type installed on the robot."
+                )
             if not config.steering_servo.enabled or not any(
                 motor.enabled for motor in config.motors
             ):
@@ -307,7 +309,9 @@ class GuidedCalibrationService:
                     "Enable Localization sensors > Inertial measurement unit and wait for fresh readings."
                 )
             if config.localization_sensors.imu.driver == "mock":
-                errors.append("Select a physical IMU for stationary calibration.")
+                errors.append(
+                    "In Advanced settings > Localization sensors > Inertial measurement unit, select the sensor type installed on the robot."
+                )
         if request.kind in {"steering_center", "steering_range"}:
             if (
                 not config.localization_sensors.steering.enabled
@@ -318,7 +322,7 @@ class GuidedCalibrationService:
                 )
             if config.localization_sensors.steering.driver == "mock":
                 errors.append(
-                    "Select a physical steering sensor before recording its angles."
+                    "In Advanced settings > Localization sensors > Steering position sensor, select the sensor type installed on the robot."
                 )
         return errors
 

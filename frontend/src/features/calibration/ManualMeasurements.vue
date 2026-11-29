@@ -107,7 +107,9 @@
       </ul>
       <p class="mt-2 text-sm">
         Save these values, then restart the robot application before driving.
-        Sensors are not enabled by this step.
+        <span v-if="kind === 'mounting'">
+          Enable the sensor in Advanced settings when you are ready to use it.
+        </span>
       </p>
     </div>
     <p
