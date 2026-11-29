@@ -93,7 +93,7 @@
     <template v-else>
       <h3 class="mt-5 text-lg font-semibold">{{ guide.title }}</h3>
       <p
-        v-if="activeProgress"
+        v-if="activeProgress && !powered"
         class="mt-2 text-sm"
         :class="
           activeProgress.state === 'complete'
@@ -127,12 +127,12 @@
         </li>
       </ol>
       <p
-        v-if="kind !== 'body' && kind !== 'mounting'"
+        v-if="!powered && kind !== 'body' && kind !== 'mounting'"
         class="my-4 text-sm leading-relaxed"
       >
         {{ guide.steps[phase] }}
       </p>
-      <ol v-else class="my-4 space-y-3">
+      <ol v-else-if="!powered" class="my-4 space-y-3">
         <li
           v-for="(instruction, index) in guide.steps"
           :key="instruction"
@@ -159,75 +159,92 @@
         >
           <h4 class="font-semibold">
             {{
-              measurementProgress.complete
-                ? "Measurements ready to review"
-                : `${measurementProgress.remaining} successful trials remaining`
+              saved
+                ? "Calibration saved"
+                : measurementProgress.complete
+                  ? "Do these measurements look right?"
+                  : sessionId
+                    ? "Measure this run"
+                    : "Prepare the next run"
             }}
           </h4>
-          <ul
-            v-if="kind !== 'stopping' || stoppingProgress.configured"
-            class="my-3 grid gap-2 text-sm sm:grid-cols-2"
-          >
-            <li
-              v-for="step in measurementProgress.steps"
-              :key="`${step.direction}-${step.power}`"
+          <template v-if="saved">
+            <p class="mt-2 text-sm">
+              Your measurements are saved in the robot settings.
+            </p>
+            <button
+              type="button"
+              class="guide-secondary mt-3"
+              @click="repeatMeasurements"
             >
-              {{ speedStepLabel(step) }}:
-              {{ Math.min(2, step.trials.length) }}/2
-            </li>
-          </ul>
-          <p v-if="kind === 'speed'" class="text-sm">
-            Each pair must agree within 10%. Consistent trials are selected for
-            review; all recorded trials stay available below.
-          </p>
-          <p v-else-if="stoppingProgress.configured" class="text-sm">
-            Record two stops in each direction at the calibrated maximum speed.
-            Trials that reach at least 95% of that speed are selected for
-            review. The longest measured stopping distance is used.
-          </p>
-          <p v-else class="text-sm">
-            Complete Driving speed before measuring stopping distance.
+              Measure again
+            </button>
+          </template>
+          <template v-if="!saved && !measurementProgress.complete">
+            <p class="mt-2 font-semibold">
+              {{
+                direction === "forward"
+                  ? "Forward, toward the wall"
+                  : "Reverse, away from the wall"
+              }}
+              · {{ power }}% power
+            </p>
+            <p v-if="!sessionId" class="mt-2 text-sm">
+              Keep the robot facing the wall with its wheels straight. Place it
+              on a level floor and clear the path
+              {{ direction === "forward" ? "ahead" : "behind it" }}.
+            </p>
+            <p v-if="!sessionId" class="mt-2 text-sm">
+              Press Ready when the robot is positioned and you are ready to stop
+              it.
+            </p>
+            <p
+              v-else-if="settling || released"
+              class="mt-2 text-sm"
+              role="status"
+            >
+              Keep the robot still. Recording the stop…
+            </p>
+            <p v-else-if="driving" class="mt-2 text-sm" role="status">
+              {{
+                driveSeconds < 2.5
+                  ? `Keep holding for ${Math.ceil(2.5 - driveSeconds)} more seconds. Release sooner if needed.`
+                  : "Release Drive to stop and record the measurement."
+              }}
+            </p>
+            <p v-else class="mt-2 text-sm">
+              Hold Drive until prompted to release. You can release at any time
+              to stop.
+            </p>
+            <p class="mt-2 text-sm">
+              {{ measurementProgress.remaining }} successful measurements
+              remaining.
+            </p>
+          </template>
+          <p v-else-if="!saved && busy" class="mt-2 text-sm" role="status">
+            Checking measurements…
           </p>
           <p
-            v-if="
-              measurementProgress.next &&
-              (kind !== 'stopping' || stoppingProgress.configured)
-            "
-            class="mt-2 text-sm font-semibold"
+            v-if="kind === 'stopping' && !stoppingProgress.configured"
+            class="mt-2 text-sm"
           >
-            Next: {{ speedStepLabel(measurementProgress.next) }} —
-            {{
-              measurementProgress.next.trials.length
-                ? "repeat once"
-                : "two trials"
-            }}. Keep the robot facing the wall for both directions.
+            Complete Driving speed first.
           </p>
-          <div v-if="!sessionId" class="mt-3 flex flex-wrap gap-3">
-            <button
-              v-if="measurementProgress.complete"
-              type="button"
-              class="guide-primary"
-              :disabled="busy || !selected.length"
-              @click="preview"
-            >
-              Review selected trials
-            </button>
-            <button
-              v-if="trials.some((trial) => trial.accepted)"
-              type="button"
-              class="guide-secondary"
-              :disabled="busy"
-              @click="selectMeasurementTrials"
-            >
-              {{
-                kind === "stopping"
-                  ? "Select qualifying trials"
-                  : "Select consistent trials"
-              }}
-            </button>
-          </div>
+          <details v-if="!saved" class="mt-3 text-sm">
+            <summary class="cursor-pointer">Measurement progress</summary>
+            <ul class="mt-2 grid gap-2 sm:grid-cols-2">
+              <li
+                v-for="step in measurementProgress.steps"
+                :key="`${step.direction}-${step.power}`"
+              >
+                {{ speedStepLabel(step) }}:
+                {{ Math.min(2, step.trials.length) }}/2
+              </li>
+            </ul>
+          </details>
         </div>
         <button
+          v-if="!powered || status?.blockers.length"
           type="button"
           class="mb-4 text-sm underline underline-offset-4"
           :disabled="!!sessionId"
@@ -236,11 +253,11 @@
           Open sensor connections in Advanced settings
         </button>
         <div
-          v-if="status"
+          v-if="status && (!powered || phase !== 2)"
           class="mb-4 grid grid-cols-2 gap-3 rounded-lg bg-white/60 p-3 text-sm dark:bg-slate-800"
           aria-label="Live measurements"
         >
-          <p v-if="kind === 'wheel_distance' || powered">
+          <p v-if="kind === 'wheel_distance'">
             Wheel count
             <strong class="block">{{
               reading(status.encoder_ticks, 0, "counts")
@@ -303,60 +320,64 @@
               ends.</span
             ></label
           >
-          <template v-if="powered && phase !== 2">
-            <label class="text-sm font-semibold"
-              >Driving direction<select
-                v-model="direction"
-                :disabled="!!sessionId"
-                class="measure-input"
+          <details v-if="powered && phase !== 2" class="sm:col-span-2">
+            <summary class="cursor-pointer text-sm">Trial settings</summary>
+            <div class="mt-3 grid gap-4 sm:grid-cols-2">
+              <label class="text-sm font-semibold"
+                >Driving direction<select
+                  v-model="direction"
+                  :disabled="!!sessionId"
+                  class="measure-input"
+                >
+                  <option value="forward">Forward, toward wall</option>
+                  <option value="reverse">Reverse, away from wall</option>
+                </select></label
               >
-                <option value="forward">Forward, toward wall</option>
-                <option value="reverse">Reverse, away from wall</option>
-              </select></label
-            >
-            <label class="text-sm font-semibold"
-              >Motor power (%)<input
-                v-model.number="power"
-                :disabled="!!sessionId"
-                type="number"
-                min="5"
-                :max="status?.max_power_percent ?? 20"
-                step="5"
-                class="measure-input"
-              /><span class="mt-1 block text-xs font-normal"
-                >Up to {{ status?.max_power_percent ?? 20 }}% unlocked. This is
-                power, not measured speed.</span
-              ></label
-            >
-            <label class="text-sm font-semibold"
-              >Automatic stop distance (cm)<input
-                v-model.number="stopCm"
-                :disabled="!!sessionId"
-                type="number"
-                min="20"
-                max="500"
-                step="5"
-                class="measure-input"
-              /><span class="mt-1 block text-xs font-normal"
-                >Measured from the rear axle to obstacles in the driving
-                direction. Reaching this limit cancels the trial. Release Drive
-                after at least 2 seconds, before reaching the limit.</span
-              ></label
-            >
-            <label class="text-sm font-semibold"
-              >Maximum drive time (s)<input
-                v-model.number="duration"
-                :disabled="!!sessionId"
-                type="number"
-                min="2"
-                max="15"
-                step="1"
-                class="measure-input"
-              /><span class="mt-1 block text-xs font-normal"
-                >Release earlier to record a successful trial.</span
-              ></label
-            >
-          </template>
+              <label class="text-sm font-semibold"
+                >Motor power (%)<input
+                  v-model.number="power"
+                  :disabled="!!sessionId"
+                  type="number"
+                  min="5"
+                  :max="status?.max_power_percent ?? 20"
+                  step="5"
+                  class="measure-input"
+                /><span class="mt-1 block text-xs font-normal"
+                  >Up to {{ status?.max_power_percent ?? 20 }}% unlocked. This
+                  is power, not measured speed.</span
+                ></label
+              >
+              <label class="text-sm font-semibold"
+                >Automatic stop distance (cm)<input
+                  v-model.number="stopCm"
+                  :disabled="!!sessionId"
+                  type="number"
+                  min="20"
+                  max="500"
+                  step="5"
+                  class="measure-input"
+                /><span class="mt-1 block text-xs font-normal"
+                  >Measured from the rear axle to obstacles in the driving
+                  direction. Reaching this limit cancels the trial. Release
+                  Drive after at least 2 seconds, before reaching the
+                  limit.</span
+                ></label
+              >
+              <label class="text-sm font-semibold"
+                >Maximum drive time (s)<input
+                  v-model.number="duration"
+                  :disabled="!!sessionId"
+                  type="number"
+                  min="2"
+                  max="15"
+                  step="1"
+                  class="measure-input"
+                /><span class="mt-1 block text-xs font-normal"
+                  >Release earlier to record a successful trial.</span
+                ></label
+              >
+            </div>
+          </details>
           <label v-if="steering && sessionId" class="text-sm font-semibold"
             >Steering command (°)<input
               v-model.number="steeringDegrees"
@@ -385,14 +406,12 @@
           >
         </div>
         <label
-          v-if="phase === 0 && !sessionId"
+          v-if="phase === 0 && !sessionId && !powered"
           class="my-4 flex items-start gap-2 text-sm"
           ><input v-model="ready" type="checkbox" class="mt-1" /><span>{{
-            powered
-              ? "The robot is on a level floor, the path is clear, and I am ready to stop it."
-              : steering
-                ? "The front wheels are raised, the linkage is clear, and I am ready to adjust steering."
-                : "The robot and measuring area are ready. I have read the steps above."
+            steering
+              ? "The front wheels are raised, the linkage is clear, and I am ready to adjust steering."
+              : "The robot and measuring area are ready. I have read the steps above."
           }}</span></label
         >
         <p
@@ -409,6 +428,28 @@
         >
           {{ message }}
         </p>
+        <div
+          v-if="
+            powered &&
+            measurementProgress.complete &&
+            !proposal &&
+            !busy &&
+            !saved &&
+            error
+          "
+          class="my-3 flex flex-wrap gap-3"
+        >
+          <button type="button" class="guide-primary" @click="preview">
+            Retry result
+          </button>
+          <button
+            type="button"
+            class="guide-secondary"
+            @click="repeatMeasurements"
+          >
+            Repeat measurements
+          </button>
+        </div>
         <div class="my-4 flex flex-wrap gap-3">
           <button
             v-if="phase === 0 && !sessionId"
@@ -416,14 +457,15 @@
             class="guide-primary"
             :disabled="
               busy ||
-              !ready ||
+              (!powered && !ready) ||
+              (kind === 'stopping' && !stoppingProgress.configured) ||
               !status ||
               !!status.blockers.length ||
               status.active
             "
-            @click="start"
+            @click="powered ? prepareDrive() : start()"
           >
-            Start trial
+            {{ powered ? "Ready — prepare drive" : "Start trial" }}
           </button>
           <template v-else-if="sessionId">
             <button
@@ -446,14 +488,15 @@
                 driving
                   ? "Release to stop"
                   : released
-                    ? "Movement complete"
+                    ? "Recording…"
                     : "Hold to drive"
               }}
             </button>
             <button
+              v-if="!powered"
               type="button"
               class="guide-primary"
-              :disabled="busy || driving || (powered && !released)"
+              :disabled="busy || driving"
               @click="finish"
             >
               Record trial
@@ -468,18 +511,11 @@
             </button>
           </template>
         </div>
-        <p
-          v-if="sessionId && powered"
-          class="text-xs text-slate-500 dark:text-slate-400"
-        >
-          Keep this window focused. Releasing Drive stops the motors. Losing the
-          hold connection stops a powered trial after 350 ms, plus control-loop
-          and hardware response time.
-        </p>
         <button
           v-if="
             phase === 2 &&
             !sessionId &&
+            !saved &&
             (!powered || !measurementProgress.complete)
           "
           type="button"
@@ -487,19 +523,20 @@
           :disabled="busy"
           @click="prepareNextTrial"
         >
-          Prepare another trial
+          {{ powered ? "Try again" : "Prepare another trial" }}
         </button>
         <div v-if="proposal" class="mt-4 rounded-lg border border-sky-500 p-4">
-          <h4 class="font-semibold">Measurements to save</h4>
+          <h4 class="font-semibold">
+            {{ powered ? "Measured result" : "Measurements to save" }}
+          </h4>
           <ul class="my-3 list-inside list-disc space-y-1 text-sm">
             <li v-for="line in reviewLines(proposal)" :key="line">
               {{ line }}
             </li>
           </ul>
           <p class="mb-3 text-sm">
-            Applying saves these measurements. Restart the robot application
-            before driving. Features remain switched off until you enable them
-            in the mapping setup.
+            Accept to save these measurements. Restart the robot application
+            before driving with them.
           </p>
           <button
             type="button"
@@ -507,15 +544,27 @@
             :disabled="busy || !!sessionId"
             @click="apply"
           >
-            Apply calibration
+            {{ powered ? "Accept measurements" : "Apply calibration" }}
+          </button>
+          <button
+            v-if="powered"
+            type="button"
+            class="guide-secondary ml-3"
+            :disabled="busy || !!sessionId"
+            @click="repeatMeasurements"
+          >
+            Repeat measurements
           </button>
         </div>
-        <div
+        <details
           v-if="trials.length"
+          :open="!powered"
           class="mt-6 border-t border-slate-300 pt-4 dark:border-slate-600"
         >
-          <h4 class="font-semibold">Recorded trials</h4>
-          <p class="mt-1 text-sm">
+          <summary class="cursor-pointer font-semibold">
+            Recorded measurements ({{ trials.length }})
+          </summary>
+          <p v-if="!powered" class="mt-1 text-sm">
             Select the accepted trials to compare and apply. Trials are kept
             until the robot application restarts.
           </p>
@@ -527,6 +576,7 @@
             >
               <label class="flex items-start gap-3"
                 ><input
+                  v-if="!powered"
                   v-model="selected"
                   :value="trial.id"
                   :disabled="
@@ -561,13 +611,13 @@
           >
             Review selected trials
           </button>
-        </div>
+        </details>
       </template>
     </template>
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { robotApi } from "@/api";
 import { isNil } from "@/util/guards";
 import { stoppingPlan } from "@/features/calibration/stoppingPlan";
@@ -644,6 +694,17 @@ const ready = ref(false),
   message = ref(""),
   driving = ref(false),
   released = ref(false);
+const settling = ref(false);
+const driveSeconds = ref(0);
+const excludedTrialIds = ref<string[]>([]);
+const saved = ref(false);
+let driveStarted = 0;
+let recordTimer: ReturnType<typeof setTimeout> | undefined;
+function clearRecordingTimer() {
+  clearTimeout(recordTimer);
+  recordTimer = undefined;
+  settling.value = false;
+}
 const sessionId = ref<string | null>(null),
   failedTrialId = ref<string | null>(null),
   selected = ref<string[]>([]),
@@ -651,11 +712,16 @@ const sessionId = ref<string | null>(null),
 const trials = computed(() =>
   (status.value?.trials ?? []).filter((t) => t.kind === kind.value),
 );
+const availableTrials = computed(() =>
+  trials.value.filter((trial) => !excludedTrialIds.value.includes(trial.id)),
+);
 const stoppingProgress = computed(() =>
-  stoppingPlan(trials.value, store.data.motion_control),
+  stoppingPlan(availableTrials.value, store.data.motion_control),
 );
 const measurementProgress = computed(() =>
-  kind.value === "stopping" ? stoppingProgress.value : speedPlan(trials.value),
+  kind.value === "stopping"
+    ? stoppingProgress.value
+    : speedPlan(availableTrials.value),
 );
 function stoppingTrialTooSlow(trial: Trial) {
   return (
@@ -693,12 +759,24 @@ function prepareNextTrial() {
   }
   void poll();
 }
+function repeatMeasurements() {
+  excludedTrialIds.value = trials.value.map((trial) => trial.id);
+  saved.value = false;
+  prepareNextTrial();
+}
+async function prepareDrive() {
+  ready.value = true;
+  await start();
+}
 let lease: CalibrationLease | null = null,
   timer: ReturnType<typeof setInterval> | undefined,
   mounted = true;
 const reading = (value: number | null, digits: number, unit: string) =>
   value === null ? "Waiting for sensor…" : `${value.toFixed(digits)} ${unit}`;
 function choose(value: GuideKind | null) {
+  clearRecordingTimer();
+  excludedTrialIds.value = [];
+  saved.value = false;
   initializeMeasurementPlan = value === "speed" || value === "stopping";
   failedTrialId.value = null;
   phase.value = 0;
@@ -746,7 +824,13 @@ async function poll() {
         initializeMeasurementPlan = false;
         selectMeasurementTrials();
         setNextMeasurementTrial();
-        if (measurementProgress.value.complete) phase.value = 2;
+        if (activeProgress.value?.state === "complete") {
+          saved.value = true;
+          phase.value = 2;
+        } else if (measurementProgress.value.complete) {
+          phase.value = 2;
+          void preview();
+        }
       }
       const failedTrial = result.trials.find(
         (trial) => trial.id === failedTrialId.value,
@@ -767,6 +851,7 @@ function receive(result: CalibrationStatus) {
   if (!mounted) return;
   status.value = result;
   if (!result.active) {
+    clearRecordingTimer();
     if (sessionId.value) {
       phase.value = 2;
       const trial = result.trials.find((item) => item.id === sessionId.value);
@@ -780,6 +865,8 @@ function receive(result: CalibrationStatus) {
   }
 }
 async function start() {
+  clearRecordingTimer();
+  driveSeconds.value = 0;
   failedTrialId.value = null;
   busy.value = true;
   error.value = "";
@@ -807,6 +894,7 @@ async function start() {
     released.value = false;
     steeringDegrees.value = 0;
     lease = new CalibrationLease(result.session_id, receive, (reason) => {
+      clearRecordingTimer();
       error.value = reason;
       failedTrialId.value = sessionId.value;
       phase.value = 2;
@@ -828,21 +916,45 @@ function holdPointer(event: PointerEvent) {
   if (event.button !== 0 || driving.value || released.value) return;
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
   driving.value = true;
+  driveStarted = Date.now();
   lease?.hold();
 }
 function holdKey(event: KeyboardEvent) {
   if (event.repeat || driving.value || released.value) return;
   driving.value = true;
+  driveStarted = Date.now();
   lease?.hold();
 }
 async function releaseDrive() {
   if (!driving.value) return;
+  const id = sessionId.value;
   driving.value = false;
   released.value = true;
+  settling.value = true;
   await lease?.release();
+  if (
+    !mounted ||
+    !id ||
+    sessionId.value !== id ||
+    document.hidden ||
+    props.suspended
+  ) {
+    clearRecordingTimer();
+    return;
+  }
+  recordTimer = setTimeout(() => {
+    if (
+      mounted &&
+      sessionId.value === id &&
+      !document.hidden &&
+      !props.suspended
+    )
+      void finish();
+  }, 1200);
 }
 async function finish() {
   if (!sessionId.value || driving.value) return;
+  clearRecordingTimer();
   busy.value = true;
   error.value = "";
   const id = sessionId.value;
@@ -880,9 +992,14 @@ async function finish() {
     busy.value = false;
     ready.value = false;
     if (failedTrialId.value) void poll();
+    else if (powered.value && !sessionId.value && mounted) {
+      if (measurementProgress.value.complete) void preview();
+      else if (!error.value) prepareNextTrial();
+    }
   }
 }
 async function cancel() {
+  clearRecordingTimer();
   const id = sessionId.value;
   lease?.close();
   lease = null;
@@ -906,10 +1023,17 @@ async function preview() {
   busy.value = true;
   error.value = "";
   proposal.value = null;
+  const requestedKind = kind.value;
   try {
-    proposal.value = await robotApi.post(`${calibrationPath}/preview`, {
-      trial_ids: selected.value,
-    });
+    if (powered.value) selectMeasurementTrials();
+    await nextTick();
+    const result = await robotApi.post<NonNullable<(typeof proposal)["value"]>>(
+      `${calibrationPath}/preview`,
+      {
+        trial_ids: selected.value,
+      },
+    );
+    if (mounted && kind.value === requestedKind) proposal.value = result;
   } catch (e) {
     error.value = calibrationError(e);
   } finally {
@@ -928,6 +1052,7 @@ async function apply() {
     store.data = await robotApi.get<Data>("px/api/settings/config");
     proposal.value = null;
     selected.value = [];
+    saved.value = true;
     message.value =
       "Calibration saved. Restart the robot application before driving with these measurements.";
   } catch (e) {
@@ -970,6 +1095,7 @@ watch(steeringDegrees, (value) => {
 });
 onMounted(() => {
   timer = setInterval(() => {
+    if (driving.value) driveSeconds.value = (Date.now() - driveStarted) / 1000;
     if (lease) void lease.heartbeat();
   }, 100);
   window.addEventListener("blur", loseFocus);

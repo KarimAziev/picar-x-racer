@@ -6,6 +6,10 @@ import type { JSONSchema } from "@/ui/JsonSchema/interface";
 import { robotApi } from "@/api";
 import { robotSettingsError } from "@/features/settings/robotErrors";
 import type { CalibrationProgress } from "@/features/calibration/progress";
+import {
+  mappingRequirements,
+  mappingSettings,
+} from "@/features/autonomy/mappingSetup";
 
 export interface State {
   data: Data;
@@ -721,6 +725,31 @@ export const useStore = defineStore("robot", {
         showSavedMessages(messager, restartRequired);
       } catch (error) {
         messager.error(robotSettingsError(error, this.config), "Robot settings were not saved");
+      } finally {
+        this.loading = false;
+      }
+    },
+    async enableMapping(data: Data) {
+      const missing = mappingRequirements(data);
+      if (missing.length) {
+        return {
+          ok: false,
+          error: missing.map((item) => item.title).join(". "),
+        } as const;
+      }
+      const patch = mappingSettings(data);
+      try {
+        this.loading = true;
+        const response = await robotApi.patch<Partial<Data>>(
+          "px/api/settings/config",
+          patch,
+        );
+        this.partialData = { ...patch, ...response };
+        this.data = { ...this.data, ...this.partialData };
+        showSavedMessages(useMessagerStore(), true);
+        return { ok: true } as const;
+      } catch (error) {
+        return { ok: false, error: robotSettingsError(error, this.config) } as const;
       } finally {
         this.loading = false;
       }

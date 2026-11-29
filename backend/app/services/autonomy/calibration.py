@@ -200,7 +200,18 @@ class GuidedCalibrationService:
         self.trials: list[CalibrationTrial] = []
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
-        self._power_ceiling = 20
+        motion_config = settings.saved_settings.motion_control
+        self._power_ceiling = max(
+            [20]
+            + [
+                point.power_percent
+                for curve in (
+                    motion_config.forward_speed_curve,
+                    motion_config.reverse_speed_curve,
+                )
+                for point in curve
+            ]
+        )
         self._hardware_fault = False
 
     def observation(self, config: HardwareConfig) -> Observation:

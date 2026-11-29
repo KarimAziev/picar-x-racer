@@ -112,6 +112,43 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.service.stop()
 
+    async def test_saved_speed_curves_allow_stopping_at_calibrated_power(self):
+        self.config.motion_control = self.config.motion_control.model_validate(
+            {
+                **self.config.motion_control.model_dump(),
+                "max_forward_speed_mps": 0.15,
+                "max_reverse_speed_mps": 0.14,
+                "forward_speed_curve": [
+                    {"power_percent": 20, "speed_mps": 0.06},
+                    {"power_percent": 30, "speed_mps": 0.15},
+                ],
+                "reverse_speed_curve": [
+                    {"power_percent": 20, "speed_mps": 0.06},
+                    {"power_percent": 30, "speed_mps": 0.14},
+                ],
+            }
+        )
+        self.service = GuidedCalibrationService(
+            self.bus, self.hardware, self.settings, clock=lambda: self.now
+        )
+        self.assertEqual(self.service.status("stopping").max_power_percent, 30)
+        with self.assertRaisesRegex(CalibrationError, "at or below 30%"):
+            await self.service.start(
+                CalibrationStart(
+                    kind="stopping", power_percent=40, clear_path_confirmed=True
+                )
+            )
+        result = await self.service.start(
+            CalibrationStart(
+                kind="stopping", power_percent=30, clear_path_confirmed=True
+            )
+        )
+        self.assertTrue(result.active)
+        self.assertEqual(self.hardware.power, 0)
+
+    def test_uncalibrated_power_ceiling_starts_at_twenty(self):
+        self.assertEqual(self.service.status("speed").max_power_percent, 20)
+
     async def test_recalibration_can_observe_raw_steering_outside_existing_table(self):
         self.bus.publish(
             STEERING_POSITION,

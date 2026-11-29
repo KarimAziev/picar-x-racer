@@ -3,75 +3,131 @@
     class="rounded-lg border border-blue-300 bg-blue-50 p-4 text-left text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100"
     aria-label="Mapping setup"
   >
-    <h2 class="font-semibold">Set up mapping</h2>
-    <p class="mt-1">
-      Mapping needs obstacle distances from LiDAR and movement from the wheels.
-      Complete these settings in order.
+    <h2 class="font-semibold">
+      {{ enabled ? "Mapping is enabled" : "Set up mapping" }}
+    </h2>
+    <p v-if="saved" class="mt-2" role="status">
+      Mapping settings saved. Restart the robot application, then start a
+      mapping session.
     </p>
-    <button
-      type="button"
-      class="mt-3 rounded border border-current px-3 py-2 font-semibold"
-      @click="$emit('open-section', 'guided-calibration')"
-    >
-      Open guided motion calibration
-    </button>
-    <p class="mt-2 text-xs">
-      For a real robot, use the guides to measure wheel travel and driving speed
-      before enabling these features.
-    </p>
-    <ol class="mt-3 space-y-3">
-      <li v-for="(step, index) in steps" :key="step.section" class="flex gap-3">
-        <span class="mt-1 font-semibold" aria-hidden="true"
-          >{{ index + 1 }}.</span
-        >
-        <div class="min-w-0 flex-1">
+    <template v-else-if="!enabled">
+      <p class="mt-2">
+        Use your measured speeds, wheel dimensions and connected sensors to
+        build a map.
+      </p>
+      <ul v-if="requirements.length" class="mt-3 space-y-2">
+        <li v-for="item in requirements" :key="item.title">
           <button
             type="button"
-            class="text-left font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline focus-visible:outline-2"
-            @click="$emit('open-section', step.section)"
+            class="underline underline-offset-2"
+            @click="$emit('open-section', item.section)"
           >
-            {{ step.title }}
+            {{ item.title }}
           </button>
-          <span class="ml-2 text-xs">{{
-            step.enabled ? "Switched on" : "Switched off"
-          }}</span>
-          <p class="mt-1 text-xs leading-relaxed">{{ step.description }}</p>
-        </div>
-      </li>
-    </ol>
-    <p class="mt-3 text-xs leading-relaxed">
-      Save each step before continuing, or save all edited sections together
-      with the bottom Save button. Then restart the robot application or reboot
-      the Raspberry Pi, return to Autonomy, and start a mapping session.
-      Enabling mapping does not start driving.
+        </li>
+      </ul>
+      <template v-else>
+        <p class="mt-2">
+          Your measurements are ready. Enable mapping to save the sensor, motion
+          control and wheel tracking settings together.
+        </p>
+        <button
+          type="button"
+          class="mt-3 rounded bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50"
+          :disabled="store.loading"
+          @click="enable"
+        >
+          {{ store.loading ? "Saving…" : "Enable mapping" }}
+        </button>
+        <p class="mt-2 text-xs">
+          The robot stays still. Restart the robot application after saving.
+        </p>
+      </template>
+    </template>
+    <p v-else class="mt-2">
+      Start a mapping session in the Autonomy workspace. Restart the robot
+      application first if you have just enabled mapping.
     </p>
-    <details class="mt-3 text-xs">
+    <p v-if="error" class="mt-3" role="alert">{{ error }}</p>
+    <details class="mt-4">
       <summary class="cursor-pointer font-semibold">
-        Using a virtual robot?
+        Individual settings
       </summary>
-      <p class="mt-2 leading-relaxed">
-        Configure Motion control and Ackermann odometry with the virtual robot's
-        speeds and wheel dimensions. Enable Coherent simulation in the same save
-        using the bottom Save button; it supplies wheel readings without
-        physical encoders. Enable LiDAR and Local occupancy mapping too.
-      </p>
-      <button
-        type="button"
-        class="mt-2 underline"
-        @click="$emit('open-section', 'coherent_simulation')"
-      >
-        Open Coherent simulation
-      </button>
+      <ol class="mt-3 space-y-3">
+        <li
+          v-for="(step, index) in steps"
+          :key="step.section"
+          class="flex gap-3"
+        >
+          <span class="mt-1 font-semibold" aria-hidden="true"
+            >{{ index + 1 }}.</span
+          >
+          <div class="min-w-0 flex-1">
+            <button
+              type="button"
+              class="text-left font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline focus-visible:outline-2"
+              @click="$emit('open-section', step.section)"
+            >
+              {{ step.title }}
+            </button>
+            <span class="ml-2 text-xs">{{
+              step.enabled ? "Switched on" : "Switched off"
+            }}</span>
+            <p class="mt-1 text-xs leading-relaxed">{{ step.description }}</p>
+          </div>
+        </li>
+      </ol>
+      <details class="mt-3 text-xs">
+        <summary class="cursor-pointer font-semibold">
+          Using a virtual robot?
+        </summary>
+        <p class="mt-2 leading-relaxed">
+          Configure Motion control and Ackermann odometry with the virtual
+          robot's speeds and wheel dimensions. Enable Coherent simulation in the
+          same save using the bottom Save button; it supplies wheel readings
+          without physical encoders. Enable LiDAR and Local occupancy mapping
+          too.
+        </p>
+        <button
+          type="button"
+          class="mt-2 underline"
+          @click="$emit('open-section', 'coherent_simulation')"
+        >
+          Open Coherent simulation
+        </button>
+      </details>
     </details>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import { useRobotStore } from "@/features/settings/stores";
+import { mappingRequirements } from "@/features/autonomy/mappingSetup";
 import type { Data } from "@/features/settings/stores/robot";
 
 const props = defineProps<{ data: Data }>();
 defineEmits<{ "open-section": [section: string] }>();
+
+const store = useRobotStore();
+const error = ref("");
+const saved = ref(false);
+const requirements = computed(() => mappingRequirements(props.data));
+const enabled = computed(
+  () =>
+    props.data.motion_control.enabled &&
+    props.data.ackermann_odometry.enabled &&
+    props.data.local_mapping.enabled &&
+    props.data.localization_sensors.lidar.enabled &&
+    (props.data.localization_sensors.encoder.enabled ||
+      props.data.coherent_simulation.enabled),
+);
+async function enable() {
+  error.value = "";
+  const result = await store.enableMapping(props.data);
+  if (result.ok) saved.value = true;
+  else error.value = result.error;
+}
 
 const steps = computed(() => [
   {

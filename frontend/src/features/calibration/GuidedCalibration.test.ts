@@ -59,12 +59,8 @@ function speedTrials(
     stopping_distance_m: null,
   }));
 }
-function confirmReady() {
-  const ready = root.querySelector<HTMLInputElement>("label.my-4 input")!;
-  ready.checked = true;
-  ready.dispatchEvent(new Event("change"));
-}
 beforeEach(() => {
+  vi.useFakeTimers();
   get.mockReset();
   post.mockReset();
   get.mockResolvedValue(status);
@@ -88,9 +84,35 @@ beforeEach(() => {
 afterEach(() => {
   app.unmount();
   root.remove();
+  vi.useRealTimers();
 });
 describe("guided calibration workflow", () => {
-  it("restores stopping results at the required speed and excludes slow accepted runs", async () => {
+  it.each([true, false])(
+    "keeps saved calibration complete when reopening with trial history: %s",
+    async (hasHistory) => {
+      store.data.motion_control.max_forward_speed_mps = 0.15;
+      store.data.calibration_progress = {
+        speed: { "motion_control.max_forward_speed_mps": 0.15 },
+      };
+      get.mockResolvedValue({
+        ...status,
+        trials: hasHistory ? speedTrials("forward", 20, [0.06, 0.061]) : [],
+      });
+      button("Driving speed").click();
+      await flush();
+      expect(root.textContent).toContain("Calibration saved");
+      expect(root.textContent).not.toContain(
+        "successful measurements remaining",
+      );
+      expect(root.textContent).not.toContain("Try again");
+      expect(post).not.toHaveBeenCalled();
+      button("Measure again").click();
+      await flush();
+      expect(root.textContent).toContain("8 successful measurements remaining");
+      expect(post).not.toHaveBeenCalled();
+    },
+  );
+  it("automatically reviews stopping results and keeps slower runs in collapsed history", async () => {
     store.data.motion_control = {
       ...store.data.motion_control,
       max_forward_speed_mps: 0.145,
@@ -112,23 +134,16 @@ describe("guided calibration workflow", () => {
     get.mockResolvedValue({ ...status, max_power_percent: 50, trials });
     button("Stopping distance").click();
     await flush();
-    expect(root.textContent).toContain("Measurements ready to review");
-    expect(root.textContent).toContain("Forward at 30%: 2/2");
-    expect(root.textContent).toContain("Reverse at 30%: 2/2");
-    expect(
-      root.querySelectorAll('input[type="checkbox"]:checked'),
-    ).toHaveLength(5);
-    expect(
-      root.querySelector<HTMLInputElement>('input[value="forward-20-0"]')
-        ?.disabled,
-    ).toBe(true);
-    expect(
-      root.querySelector<HTMLInputElement>('input[value="forward-30-2"]')
-        ?.disabled,
-    ).toBe(true);
-    expect(root.textContent).toContain("Below required starting speed");
-    button("Review selected trials").click();
     await flush();
+    expect(root.textContent).toContain("Do these measurements look right?");
+    expect(root.textContent).toContain("Forward at 30%: 2/2");
+    expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    expect(root.textContent).toContain("Below required starting speed");
+    expect(
+      [...root.querySelectorAll("details")].find((el) =>
+        el.textContent?.includes("Recorded measurements"),
+      )?.open,
+    ).toBe(false);
     expect(post).toHaveBeenCalledWith("px/api/calibration/preview", {
       trial_ids: [
         "forward-30-0",
@@ -138,6 +153,7 @@ describe("guided calibration workflow", () => {
         "reverse-40-0",
       ],
     });
+    expect(button("Accept measurements").disabled).toBe(false);
     expect(
       post.mock.calls.some(
         ([path]) => path.endsWith("/start") || path.endsWith("/apply"),
@@ -145,7 +161,7 @@ describe("guided calibration workflow", () => {
     ).toBe(false);
   });
 
-  it("sets the calibrated power and missing direction when preparing stopping trials", async () => {
+  it("prepares stopping at the saved power and missing direction without driving", async () => {
     store.data.motion_control = {
       ...store.data.motion_control,
       max_forward_speed_mps: 0.145,
@@ -163,15 +179,10 @@ describe("guided calibration workflow", () => {
     get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
     button("Stopping distance").click();
     await flush();
-    expect(root.querySelector("select")?.value).toBe("reverse");
-    expect(
-      root.querySelector<HTMLInputElement>('input[type="number"]')?.value,
-    ).toBe("35");
-    expect(root.textContent).toContain("2 successful trials remaining");
-    expect(button("Start trial").disabled).toBe(true);
-    confirmReady();
-    await flush();
-    button("Start trial").click();
+    expect(root.textContent).toContain(
+      "Reverse, away from the wall · 35% power",
+    );
+    button("Ready — prepare drive").click();
     await flush();
     expect(post).toHaveBeenCalledWith(
       "px/api/calibration/start",
@@ -179,11 +190,16 @@ describe("guided calibration workflow", () => {
         kind: "stopping",
         direction: "reverse",
         power_percent: 35,
+        clear_path_confirmed: true,
       }),
+    );
+    expect(post).toHaveBeenLastCalledWith(
+      "px/api/calibration/owned/heartbeat",
+      expect.objectContaining({ drive: false }),
     );
   });
 
-  it("restores complete speed measurements with consistent selections for review", async () => {
+  it("reviews speed automatically and waits for acceptance before saving", async () => {
     const trials = [
       ...speedTrials("forward", 20, [0.06, 0.059]),
       ...speedTrials("reverse", 20, [0.061, 0.062, 0.09]),
@@ -193,39 +209,37 @@ describe("guided calibration workflow", () => {
     get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
     button("Driving speed").click();
     await flush();
-    expect(root.textContent).toContain("Measurements ready to review");
-    expect(root.querySelector('[aria-current="step"]')?.textContent).toContain(
-      "Review",
-    );
-    expect(
-      root.querySelector<HTMLInputElement>('input[value="reverse-20-2"]')
-        ?.checked,
-    ).toBe(false);
-    expect(
-      root.querySelectorAll('input[type="checkbox"]:checked'),
-    ).toHaveLength(8);
-    button("Review selected trials").click();
     await flush();
     expect(post).toHaveBeenCalledWith("px/api/calibration/preview", {
       trial_ids: expect.arrayContaining(
-        trials
-          .filter((trial) => trial.id !== "reverse-20-2")
-          .map((trial) => trial.id),
+        trials.filter((t) => t.id !== "reverse-20-2").map((t) => t.id),
       ),
     });
-    expect(
-      post.mock.calls.some(
-        ([path]) => path.endsWith("/start") || path.endsWith("/apply"),
-      ),
-    ).toBe(false);
+    const request = post.mock.calls.find(([path]) =>
+      path.endsWith("/preview"),
+    )?.[1];
+    expect(request.trial_ids).not.toContain("reverse-20-2");
+    expect(post.mock.calls.some(([path]) => path.endsWith("/apply"))).toBe(
+      false,
+    );
+    get.mockResolvedValue(structuredClone(toRaw(store.data)));
+    button("Accept measurements").click();
+    await flush();
+    expect(post).toHaveBeenCalledWith("px/api/calibration/apply", request);
+    expect(root.textContent).toContain("Calibration saved");
   });
 
-  it("prepares the next direction and power after recording a completed pair", async () => {
+  it("records automatically after the stop and prepares the next power", async () => {
     const existing = [
       ...speedTrials("forward", 20, [0.06, 0.059]),
       ...speedTrials("reverse", 20, [0.061]),
     ];
     const recorded = { ...existing[2], id: "owned", mean_speed_mps: 0.062 };
+    const done = {
+      ...status,
+      max_power_percent: 30,
+      trials: [...existing, recorded],
+    };
     get.mockResolvedValue({
       ...status,
       max_power_percent: 30,
@@ -233,7 +247,7 @@ describe("guided calibration workflow", () => {
     });
     post.mockImplementation(async (path: string) =>
       path.endsWith("/finish")
-        ? { ...status, max_power_percent: 30, trials: [...existing, recorded] }
+        ? done
         : {
             ...status,
             max_power_percent: 30,
@@ -244,113 +258,150 @@ describe("guided calibration workflow", () => {
     );
     button("Driving speed").click();
     await flush();
-    expect(root.querySelector("select")?.value).toBe("reverse");
-    confirmReady();
+    button("Ready — prepare drive").click();
     await flush();
-    button("Start trial").click();
-    await flush();
-    expect(post).toHaveBeenCalledWith(
-      "px/api/calibration/start",
-      expect.objectContaining({ direction: "reverse", power_percent: 20 }),
-    );
     button("Hold to drive").dispatchEvent(
       new KeyboardEvent("keydown", { key: " ", bubbles: true }),
     );
     await flush();
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(root.textContent).toContain("Release Drive to stop and record");
     button("Release to stop").dispatchEvent(
       new KeyboardEvent("keyup", { key: " ", bubbles: true }),
     );
     await flush();
-    button("Record trial").click();
-    await flush();
-    expect(root.textContent).not.toContain(
-      "Repeat this power level before applying",
+    expect(root.textContent).toContain("Recording the stop");
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(post.mock.calls.some(([path]) => path.endsWith("/finish"))).toBe(
+      false,
     );
-    get.mockResolvedValue({
-      ...status,
-      max_power_percent: 30,
-      trials: [...existing, recorded],
-    });
-    button("Prepare another trial").click();
+    get.mockResolvedValue(done);
+    await vi.advanceTimersByTimeAsync(100);
     await flush();
-    expect(root.querySelector("select")?.value).toBe("forward");
-    expect(
-      root.querySelector<HTMLInputElement>('input[type="number"]')?.value,
-    ).toBe("30");
-    expect(button("Start trial").disabled).toBe(true);
-    expect(root.textContent).toContain("4 successful trials remaining");
-    confirmReady();
-    await flush();
-    button("Start trial").click();
-    await flush();
-    expect(post).toHaveBeenLastCalledWith(
-      "px/api/calibration/owned/heartbeat",
-      expect.objectContaining({ drive: false }),
-    );
     expect(post).toHaveBeenCalledWith(
-      "px/api/calibration/start",
-      expect.objectContaining({ direction: "forward", power_percent: 30 }),
+      "px/api/calibration/owned/finish",
+      expect.any(Object),
     );
+    expect(
+      post.mock.calls.filter(([path]) => path.endsWith("/finish")),
+    ).toHaveLength(1);
+    expect(root.textContent).toContain("Forward, toward the wall · 30% power");
+    expect(root.textContent).toContain("4 successful measurements remaining");
+    expect(
+      post.mock.calls.filter(([path]) => path.endsWith("/start")),
+    ).toHaveLength(1);
   });
 
-  it("allows manual selection and can restore consistent trials", async () => {
+  it.each(["cancel", "blur", "unmount"])(
+    "cancels pending recording on %s",
+    async (action) => {
+      button("Driving speed").click();
+      await flush();
+      button("Ready — prepare drive").click();
+      await flush();
+      button("Hold to drive").dispatchEvent(
+        new KeyboardEvent("keydown", { key: " ", bubbles: true }),
+      );
+      await flush();
+      button("Release to stop").dispatchEvent(
+        new KeyboardEvent("keyup", { key: " ", bubbles: true }),
+      );
+      await flush();
+      if (action === "cancel") button("Cancel and stop").click();
+      else if (action === "blur") window.dispatchEvent(new Event("blur"));
+      else app.unmount();
+      await vi.advanceTimersByTimeAsync(2000);
+      await flush();
+      expect(post).toHaveBeenCalledWith("px/api/calibration/owned/cancel");
+      expect(post.mock.calls.some(([path]) => path.endsWith("/finish"))).toBe(
+        false,
+      );
+    },
+  );
+
+  it("waits for the release acknowledgement before scheduling recording", async () => {
+    button("Driving speed").click();
+    await flush();
+    button("Ready — prepare drive").click();
+    await flush();
+    button("Hold to drive").dispatchEvent(
+      new KeyboardEvent("keydown", { key: " ", bubbles: true }),
+    );
+    await flush();
+    let acknowledge: (
+      value: Omit<typeof status, "session_id"> & { session_id: string },
+    ) => void = () => {};
+    post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    button("Release to stop").dispatchEvent(
+      new KeyboardEvent("keyup", { key: " ", bubbles: true }),
+    );
+    await flush();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(post.mock.calls.some(([path]) => path.endsWith("/finish"))).toBe(
+      false,
+    );
+    acknowledge({ ...status, active: true, session_id: "owned" });
+    await flush();
+    await vi.advanceTimersByTimeAsync(1200);
+    await flush();
+    expect(
+      post.mock.calls.filter(([path]) => path.endsWith("/finish")),
+    ).toHaveLength(1);
+  });
+
+  it("offers a retry when automatic result calculation fails", async () => {
     const trials = [
       ...speedTrials("forward", 20, [0.06, 0.059]),
-      ...speedTrials("reverse", 20, [0.061, 0.062, 0.09]),
+      ...speedTrials("reverse", 20, [0.061, 0.062]),
+      ...speedTrials("forward", 30, [0.14, 0.145]),
+      ...speedTrials("reverse", 30, [0.141, 0.152]),
+    ];
+    get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
+    post.mockRejectedValueOnce(new Error("Connection lost"));
+    button("Driving speed").click();
+    await flush();
+    await flush();
+    expect(button("Retry result")).toBeTruthy();
+    button("Retry result").click();
+    await flush();
+    await flush();
+    expect(button("Accept measurements")).toBeTruthy();
+  });
+
+  it("allows repeating a result while preserving the recorded history", async () => {
+    const trials = [
+      ...speedTrials("forward", 20, [0.06, 0.059]),
+      ...speedTrials("reverse", 20, [0.061, 0.062]),
       ...speedTrials("forward", 30, [0.14, 0.145]),
       ...speedTrials("reverse", 30, [0.141, 0.152]),
     ];
     get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
     button("Driving speed").click();
     await flush();
-    const outlier = root.querySelector<HTMLInputElement>(
-      'input[value="reverse-20-2"]',
-    )!;
-    outlier.checked = true;
-    outlier.dispatchEvent(new Event("change"));
     await flush();
-    button("Review selected trials").click();
+    button("Repeat measurements").click();
     await flush();
-    expect(post).toHaveBeenCalledWith("px/api/calibration/preview", {
-      trial_ids: expect.arrayContaining(["reverse-20-2"]),
-    });
-    button("Select consistent trials").click();
-    await flush();
-    expect(outlier.checked).toBe(false);
+    expect(root.textContent).toContain("8 successful measurements remaining");
+    expect(root.textContent).toContain("Recorded measurements (8)");
+    expect(root.textContent).toContain("Forward, toward the wall · 20% power");
+    expect(
+      post.mock.calls.some(
+        ([path]) => path.endsWith("/start") || path.endsWith("/apply"),
+      ),
+    ).toBe(false);
   });
 
-  it("recovers an ended trial with its recorded reason and preserves accepted selections", async () => {
-    const accepted: Trial = {
-      id: "accepted",
-      kind: "speed",
-      accepted: true,
-      reason: "Steady speed measured.",
-      direction: "forward",
-      power_percent: 20,
-      duration_s: 4,
-      distance_m: 0.12,
-      mean_speed_mps: 0.06,
-      minimum_speed_mps: 0.055,
-      maximum_speed_mps: 0.065,
-      distance_per_tick_m: null,
-      gyro_bias_radps: null,
-      sensor_angle_deg: null,
-      steering_degrees: null,
-      stopping_distance_m: 0,
-    };
+  it("recovers a failed trial with its recorded reason and keeps prior measurements", async () => {
+    const accepted = speedTrials("forward", 20, [0.06])[0];
     get.mockResolvedValue({ ...status, trials: [accepted] });
     button("Driving speed").click();
     await flush();
-    const selection = root.querySelector<HTMLInputElement>(
-      'input[value="accepted"]',
-    )!;
-    selection.checked = true;
-    selection.dispatchEvent(new Event("change"));
-    const ready = root.querySelector<HTMLInputElement>("label.my-4 input")!;
-    ready.checked = true;
-    ready.dispatchEvent(new Event("change"));
-    await flush();
-    button("Start trial").click();
+    button("Ready — prepare drive").click();
     await flush();
     const reason =
       "Face a broad, flat wall with the wheels straight. Wait for a stable LiDAR distance.";
@@ -370,18 +421,10 @@ describe("guided calibration workflow", () => {
     );
     await flush();
     expect(root.querySelector('[role="alert"]')?.textContent).toContain(reason);
-    expect(root.querySelector('[aria-current="step"]')?.textContent).toContain(
-      "Review",
-    );
-    expect(
-      root.querySelector<HTMLInputElement>('input[value="accepted"]')?.checked,
-    ).toBe(true);
-    button("Prepare another trial").click();
+    button("Try again").click();
     await flush();
-    expect(button("Start trial").disabled).toBe(true);
-    expect(
-      root.querySelector<HTMLInputElement>('input[value="accepted"]')?.checked,
-    ).toBe(true);
+    expect(root.textContent).toContain("7 successful measurements remaining");
+    expect(root.textContent).toContain("Recorded measurements (2)");
   });
   it("shows saved completion on cards and updates the accessible progress count", async () => {
     expect(
