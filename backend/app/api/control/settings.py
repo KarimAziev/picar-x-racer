@@ -108,6 +108,7 @@ async def update_settings(
 @router.patch(
     "/px/api/settings/config",
     response_model=PartialHardwareConfig,
+    response_model_exclude_unset=True,
     summary="Merge partial robot settings.",
     response_description=build_response_description(
         PartialHardwareConfig,

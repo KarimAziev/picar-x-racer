@@ -68,6 +68,64 @@ class TestPartialRobotSettings(unittest.TestCase):
         self.assertEqual(response.status_code, 422, response.text)
         self.runtime.merge.assert_not_called()
 
+    def test_mapping_patch_response_preserves_untouched_configuration(self) -> None:
+        settings = {
+            name: {**self.config[name], "enabled": False}
+            for name in (
+                "motion_control",
+                "ackermann_odometry",
+                "local_mapping",
+                "lidar_safety",
+                "coherent_simulation",
+                "pose_estimation",
+            )
+        }
+        response = self.client.patch("/px/api/settings/config", json=settings)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(set(payload), set(settings))
+        self.connection_service.broadcast_json.assert_awaited_once_with(
+            {"type": "robot_partial_settings", "payload": payload}
+        )
+        merged = {**self.config, **payload}
+        for name in self.config.keys() - settings.keys():
+            self.assertEqual(merged[name], self.config[name], name)
+        for name in settings:
+            self.assertFalse(merged[name]["enabled"])
+
+    def test_partial_response_preserves_explicit_null_and_empty_values(self) -> None:
+        settings = {"led": None, "batteries": []}
+        response = self.client.patch("/px/api/settings/config", json=settings)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), settings)
+        self.connection_service.broadcast_json.assert_awaited_once_with(
+            {"type": "robot_partial_settings", "payload": settings}
+        )
+
+    def test_partial_response_includes_runtime_added_calibration_progress(self) -> None:
+        applied = PartialHardwareConfig.model_validate(
+            {
+                "local_mapping": {"enabled": False},
+                "calibration_progress": {},
+            }
+        )
+        self.runtime.merge.side_effect = None
+        self.runtime.merge.return_value = applied
+        response = self.client.patch(
+            "/px/api/settings/config", json={"local_mapping": {"enabled": False}}
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json(), applied.model_dump(mode="json", exclude_unset=True)
+        )
+        self.assertIn("calibration_progress", response.json())
+        self.connection_service.broadcast_json.assert_awaited_once_with(
+            {"type": "robot_partial_settings", "payload": response.json()}
+        )
+
     def test_mounting_guide_patch_supplies_driver_and_completion_step(self) -> None:
         self.runtime.merge.side_effect = lambda settings, **kwargs: settings
         response = self.client.patch(
