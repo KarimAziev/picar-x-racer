@@ -240,3 +240,30 @@ describe("photo preset editing", () => {
     },
   );
 });
+
+describe("photo numeric input before blur", () => {
+  it.each([
+    ["photo-settle", "10"],
+    ["photo-quality", "101"],
+  ])("blocks saving an out-of-range %s as it is typed", async (id, value) => {
+    settings.data.photo!.presets[0].camera.fps = 15;
+    button("Edit").click();
+    await flush();
+    const save = vi
+      .spyOn(settings, "savePhotoSettings")
+      .mockResolvedValue(false);
+    const input = root.querySelector<HTMLInputElement>(`#${id}`)!;
+    input.focus();
+    input.setSelectionRange(0, input.value.length);
+    for (const key of value) {
+      input.dispatchEvent(
+        new KeyboardEvent("keypress", { key, bubbles: true, cancelable: true }),
+      );
+    }
+    await flush();
+    expect(document.activeElement).toBe(input);
+    expect(button("Save preset").disabled).toBe(true);
+    button("Save preset").click();
+    expect(save).not.toHaveBeenCalled();
+  });
+});

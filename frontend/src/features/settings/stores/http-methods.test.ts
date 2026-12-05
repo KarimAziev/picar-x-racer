@@ -94,21 +94,37 @@ describe("camera exposure and focus settings", () => {
 
   it("preserves controls when changing modes on the same camera", async () => {
     const camera = useCameraStore();
-    camera.data = { device: "picamera2:camera", controls: { focus_mode: "manual", focus_position: 2 } };
-    postMock.mockImplementation(async (_url: string, payload: object) => payload);
-    await camera.updateData({ device: "picamera2:camera", width: 1920, height: 1080 });
+    camera.data = {
+      device: "picamera2:camera",
+      controls: { focus_mode: "manual", focus_position: 2 },
+    };
+    postMock.mockImplementation(
+      async (_url: string, payload: object) => payload,
+    );
+    await camera.updateData({
+      device: "picamera2:camera",
+      width: 1920,
+      height: 1080,
+    });
     expect(postMock).toHaveBeenCalledWith("/api/camera/settings", {
-      device: "picamera2:camera", width: 1920, height: 1080,
+      device: "picamera2:camera",
+      width: 1920,
+      height: 1080,
       controls: { focus_mode: "manual", focus_position: 2 },
     });
   });
 
   it("does not carry device-specific controls to a different camera", async () => {
     const camera = useCameraStore();
-    camera.data = { device: "picamera2:camera", controls: { focus_mode: "manual", focus_position: 2 } };
+    camera.data = {
+      device: "picamera2:camera",
+      controls: { focus_mode: "manual", focus_position: 2 },
+    };
     postMock.mockResolvedValue({ device: "avfoundation:camera" });
     await camera.updateData({ device: "avfoundation:camera" });
-    expect(postMock).toHaveBeenCalledWith("/api/camera/settings", { device: "avfoundation:camera" });
+    expect(postMock).toHaveBeenCalledWith("/api/camera/settings", {
+      device: "avfoundation:camera",
+    });
   });
 
   it("fetches capabilities for the selected device", async () => {
@@ -116,8 +132,12 @@ describe("camera exposure and focus settings", () => {
     const capabilities = { exposure_modes: ["auto"], focus_modes: [] };
     getMock.mockResolvedValue(capabilities);
     await camera.fetchControlCapabilities("v4l2:/dev/video0");
-    expect(getMock).toHaveBeenCalledWith("/api/camera/controls?device=v4l2%3A%2Fdev%2Fvideo0");
-    expect(camera.controlCapabilities["v4l2:/dev/video0"]).toEqual(capabilities);
+    expect(getMock).toHaveBeenCalledWith(
+      "/api/camera/controls?device=v4l2%3A%2Fdev%2Fvideo0",
+    );
+    expect(camera.controlCapabilities["v4l2:/dev/video0"]).toEqual(
+      capabilities,
+    );
     expect(camera.controlsLoading["v4l2:/dev/video0"]).toBe(false);
   });
 });
@@ -133,14 +153,39 @@ describe("robot model preferences", () => {
     store.data.robot_model.model = "rc_robot";
     store.data.robot_model.ai_hat = false;
     await store.saveSettings();
-    expect(postMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({
-      robot_model: {
-        model: "rc_robot",
-        ai_hat: false,
-        servo_driver_hat: true,
-        motor_driver_hat: true,
-        gpio_expansion_board: true,
+    expect(postMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        robot_model: {
+          model: "rc_robot",
+          ai_hat: false,
+          servo_driver_hat: true,
+          motor_driver_hat: true,
+          gpio_expansion_board: true,
+        },
+      }),
+    );
+  });
+});
+
+describe("photo measurement ownership", () => {
+  it("keeps returned frame measurements with their filename and clears them for snapshots", async () => {
+    setActivePinia(createPinia());
+    const store = useCameraStore();
+    postMock.mockResolvedValue({
+      file: "measured.jpg",
+      camera_metadata: {
+        device: "picamera2:/camera",
+        captured_at: 123,
+        exposure_time_us: 66645,
+        analogue_gain: 16,
       },
-    }));
+    });
+    await store.capturePhoto("high");
+    expect(store.lastPhotoCapture?.camera_metadata?.analogue_gain).toBe(16);
+    expect(store.lastPhotoCapture?.file).toBe("measured.jpg");
+    postMock.mockResolvedValue({ file: "snapshot.jpg", camera_metadata: null });
+    await store.capturePhoto();
+    expect(store.lastPhotoCapture?.camera_metadata).toBeNull();
   });
 });

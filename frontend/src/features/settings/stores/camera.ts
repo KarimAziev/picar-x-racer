@@ -12,7 +12,10 @@ import {
 } from "@/features/settings/interface";
 import { retrieveError } from "@/util/error";
 import { appApi } from "@/api";
-import type { CameraControlCapabilities } from "@/features/settings/camera-controls";
+import type {
+  CameraControlCapabilities,
+  CameraMetadata,
+} from "@/features/settings/camera-controls";
 
 export const dimensions = [
   [640, 480],
@@ -115,20 +118,29 @@ const nextSupportedFps = (
   }
 
   if (direction > 0) {
-    return values.find((value) => value > currentValue + FPS_EPSILON)
-      ?? values[values.length - 1];
+    return (
+      values.find((value) => value > currentValue + FPS_EPSILON) ??
+      values[values.length - 1]
+    );
   }
 
-  return [...values]
-    .reverse()
-    .find((value) => value < currentValue - FPS_EPSILON) ?? values[0];
+  return (
+    [...values].reverse().find((value) => value < currentValue - FPS_EPSILON) ??
+    values[0]
+  );
 };
 
 export interface PhotoCaptureResponse {
   file: string;
+  camera_metadata?: CameraMetadata | null;
 }
 
 export interface State {
+  streamMetadata: CameraMetadata | null;
+  metadataLoading: boolean;
+  metadataError: string | null;
+  metadataRevision: number;
+  lastPhotoCapture: PhotoCaptureResponse | null;
   controlCapabilities: Record<string, CameraControlCapabilities>;
   controlErrors: Record<string, string>;
   controlsLoading: Record<string, boolean>;
@@ -142,6 +154,11 @@ export interface State {
 }
 
 export const defaultState: State = {
+  streamMetadata: null,
+  metadataLoading: false,
+  metadataError: null,
+  metadataRevision: 0,
+  lastPhotoCapture: null,
   controlCapabilities: {},
   controlErrors: {},
   controlsLoading: {},
@@ -165,10 +182,38 @@ export const useStore = defineStore("camera", {
     fetchError: (state) => state.settingsError || state.devicesError,
   },
   actions: {
+    async fetchMetadata() {
+      const revision = ++this.metadataRevision;
+      const device = this.data.device;
+      this.metadataLoading = true;
+      this.metadataError = null;
+      try {
+        const metadata = await appApi.get<CameraMetadata | null>(
+          "/api/camera/metadata",
+        );
+        if (revision === this.metadataRevision && device === this.data.device)
+          this.streamMetadata = metadata?.device === device ? metadata : null;
+      } catch (error) {
+        if (revision === this.metadataRevision) {
+          this.streamMetadata = null;
+          this.metadataError = retrieveError(error).text;
+        }
+      } finally {
+        if (revision === this.metadataRevision) this.metadataLoading = false;
+      }
+    },
     async updateData(payload: CameraSettings) {
+      this.metadataRevision += 1;
+      this.metadataLoading = false;
+      this.streamMetadata = null;
       const messager = useMessagerStore();
 
-      if (payload.device && payload.device === this.data.device && !payload.controls && this.data.controls) {
+      if (
+        payload.device &&
+        payload.device === this.data.device &&
+        !payload.controls &&
+        this.data.controls
+      ) {
         payload = { ...payload, controls: { ...this.data.controls } };
       }
 
@@ -206,9 +251,10 @@ export const useStore = defineStore("camera", {
       this.controlsLoading[device] = true;
       delete this.controlErrors[device];
       try {
-        this.controlCapabilities[device] = await appApi.get<CameraControlCapabilities>(
-          `/api/camera/controls?device=${encodeURIComponent(device)}`,
-        );
+        this.controlCapabilities[device] =
+          await appApi.get<CameraControlCapabilities>(
+            `/api/camera/controls?device=${encodeURIComponent(device)}`,
+          );
       } catch (error) {
         delete this.controlCapabilities[device];
         this.controlErrors[device] = retrieveError(error).text;
@@ -326,8 +372,11 @@ export const useStore = defineStore("camera", {
               { preset_id: presetId },
               { timeout: 60000 },
             )
-          : await appApi.post<PhotoCaptureResponse>("/api/camera/capture-photo");
+          : await appApi.post<PhotoCaptureResponse>(
+              "/api/camera/capture-photo",
+            );
 
+        this.lastPhotoCapture = data;
         return data.file;
       } catch (error) {
         messager.handleError(error, "Error capturing photo");

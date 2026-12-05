@@ -2,7 +2,11 @@
   <div class="flex relative" :class="classObject">
     <span class="font-bold" v-if="label" :class="labelClassName">
       {{ label }}
-      <TooltipHelp v-if="tooltipHelp" :tooltip="tooltipHelp" />
+      <TooltipHelp
+        v-if="tooltipHelp"
+        :tooltip="tooltipHelp"
+        :label="`${label} help`"
+      />
     </span>
     <slot></slot>
     <span :class="messageClass" class="bg-transparent text-red-500 text-sm">

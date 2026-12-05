@@ -19,7 +19,8 @@ from app.exceptions.camera import (
     CameraShutdownInProgressError,
 )
 from app.schemas.camera import CameraSettings
-from app.schemas.camera_controls import CameraControlCapabilities
+from app.schemas.camera_controls import CameraControlCapabilities, CameraMetadata
+from app.types.camera import CapturedPhoto
 from app.schemas.photo import PhotoPreset
 from app.schemas.stream import StreamSettings
 from app.services.media.video_converter import VideoConverter
@@ -166,6 +167,15 @@ class CameraService:
             ):
                 return self.cap.control_capabilities.model_copy(deep=True)
             return self.video_device_adapter.control_capabilities(device)
+
+    def get_camera_metadata(self) -> CameraMetadata | None:
+        with self._camera_operation_lock:
+            if not self.camera_run or self.cap is None or self.photo_capturing:
+                return None
+            metadata = self.cap.metadata
+            if metadata is None or time.time() - metadata.captured_at > 5:
+                return None
+            return metadata
 
     async def _update_camera_settings(self, settings: CameraSettings) -> CameraSettings:
         """
@@ -638,7 +648,7 @@ class CameraService:
         self.shutting_down = True
         self.stop_camera()
 
-    async def capture_preset_photo(self, preset: PhotoPreset) -> np.ndarray:
+    async def capture_preset_photo(self, preset: PhotoPreset) -> CapturedPhoto:
         """Acquire a still frame and finish restoring the camera before returning."""
         self.bind_notification_loop()
         async with self._settings_operation_lock:
@@ -660,7 +670,7 @@ class CameraService:
                     task.exception()
                 raise
 
-    def _capture_preset_photo(self, preset: PhotoPreset) -> np.ndarray:
+    def _capture_preset_photo(self, preset: PhotoPreset) -> CapturedPhoto:
         with self._camera_operation_lock:
             if self.shutting_down:
                 raise CameraShutdownInProgressError("The camera is shutting down.")
@@ -711,7 +721,7 @@ class CameraService:
                             f"{preset.camera.width}x{preset.camera.height}."
                         )
                     if time.monotonic() >= ready_at:
-                        return frame.copy()
+                        return CapturedPhoto(frame.copy(), cap.metadata)
                 raise CameraDeviceError("Timed out waiting for a photo frame.")
             finally:
                 self._release_cap_safe(cap)

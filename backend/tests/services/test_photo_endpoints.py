@@ -5,6 +5,9 @@ import numpy as np
 from app.api.endpoints.camera import take_photo
 from app.exceptions.camera import CameraBusyError, CameraDeviceError
 from app.exceptions.detection import DetectionProcessError
+from app.types.camera import CapturedPhoto
+from app.schemas.camera_controls import CameraMetadata
+from app.schemas.camera import PhotoResponse
 from app.schemas.detection import DetectionSettings, OverlayStyle
 from app.schemas.photo import PhotoCameraSettings, PhotoCaptureRequest, PhotoPreset
 from app.schemas.stream import ImageRotation, StreamSettings
@@ -19,7 +22,7 @@ class TestPhotoEndpoints(unittest.IsolatedAsyncioTestCase):
         self.camera.stream_img = np.ones((3, 4, 3), dtype=np.uint8)
         self.camera.current_frame_timestamp = 10.0
         self.camera.capture_preset_photo = AsyncMock(
-            return_value=np.ones((6, 8, 3), dtype=np.uint8)
+            return_value=CapturedPhoto(np.ones((6, 8, 3), dtype=np.uint8))
         )
         self.preset = PhotoPreset(
             id="high",
@@ -46,7 +49,7 @@ class TestPhotoEndpoints(unittest.IsolatedAsyncioTestCase):
         self.detection.detection_settings.active = True
         self.detection.detection_settings.overlay_style = OverlayStyle.BOX
         captured = np.zeros((60, 80, 3), dtype=np.uint8)
-        self.camera.capture_preset_photo.return_value = captured
+        self.camera.capture_preset_photo.return_value = CapturedPhoto(captured)
         self.detection.detect_photo = AsyncMock(
             return_value=(
                 self.detection.detection_settings,
@@ -155,3 +158,25 @@ class TestPhotoEndpoints(unittest.IsolatedAsyncioTestCase):
         first = await take_photo(self.camera, self.detection, self.files)
         second = await take_photo(self.camera, self.detection, self.files)
         self.assertNotEqual(first["file"], second["file"])
+
+    async def test_photo_response_serializes_measured_controls(self):
+        metadata = CameraMetadata(
+            device="picamera2:/camera",
+            captured_at=123,
+            exposure_time_us=66645,
+            analogue_gain=16,
+            digital_gain=1,
+            frame_duration_us=69669,
+        )
+        self.camera.capture_preset_photo.return_value = CapturedPhoto(
+            np.zeros((6, 8, 3), dtype=np.uint8), metadata
+        )
+        response = await take_photo(
+            self.camera,
+            self.detection,
+            self.files,
+            PhotoCaptureRequest(preset_id="high"),
+        )
+        encoded = PhotoResponse.model_validate(response).model_dump(mode="json")
+        self.assertEqual(encoded["camera_metadata"]["analogue_gain"], 16)
+        self.assertEqual(encoded["camera_metadata"]["exposure_time_us"], 66645)

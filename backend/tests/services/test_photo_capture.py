@@ -64,6 +64,7 @@ class TestPhotoCapture(unittest.IsolatedAsyncioTestCase):
             settle_seconds=0,
         )
         self.cap = MagicMock()
+        self.cap.metadata = None
         self.cap.read.return_value = (True, np.ones((6, 8, 3), dtype=np.uint8))
         self.adapter.setup_photo_capture.return_value = (self.cap, self.preset.camera)
         self.adapter.validate_photo_settings.return_value = None
@@ -76,7 +77,8 @@ class TestPhotoCapture(unittest.IsolatedAsyncioTestCase):
 
     async def test_captures_owned_pixels_and_restores_without_persisting(self):
         original = self.service.camera_settings.model_copy(deep=True)
-        frame = await self.service.capture_preset_photo(self.preset)
+        capture = await self.service.capture_preset_photo(self.preset)
+        frame = capture.frame
         self.assertEqual(frame.shape, (6, 8, 3))
         self.cap.read.return_value[1][:] = 0
         self.assertEqual(int(frame.min()), 1)
@@ -162,7 +164,8 @@ class TestPhotoCapture(unittest.IsolatedAsyncioTestCase):
     async def test_can_capture_after_recording_has_stopped(self):
         self.recorder.current_video_path = "/videos/completed.mp4"
         self.service.stream_settings.video_record = False
-        frame = await self.service.capture_preset_photo(self.preset)
+        capture = await self.service.capture_preset_photo(self.preset)
+        frame = capture.frame
         self.assertEqual(frame.shape, (6, 8, 3))
 
     async def test_reports_restore_failure(self):
@@ -266,7 +269,8 @@ class TestPhotoCapture(unittest.IsolatedAsyncioTestCase):
         try:
             await asyncio.to_thread(self.service.start_camera)
             self.assertTrue(await asyncio.to_thread(stream.first_frame.wait, 2))
-            frame = await self.service.capture_preset_photo(self.preset)
+            capture = await self.service.capture_preset_photo(self.preset)
+            frame = capture.frame
             self.assertEqual(frame.shape, (6, 8, 3))
             self.assertFalse(stream.is_opened)
             self.assertTrue(restored.is_opened)
@@ -282,3 +286,21 @@ class TestPhotoCapture(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(call.args[0]["original_width"], 640)
         finally:
             await asyncio.to_thread(self.service.stop_camera)
+
+    async def test_stream_measurements_reject_stopped_and_stale_frames(self):
+        import time
+        from app.schemas.camera_controls import CameraMetadata
+
+        self.service.cap = self.cap
+        self.cap.metadata = CameraMetadata(
+            device="picamera2:/camera", captured_at=time.time(), analogue_gain=4
+        )
+        self.service.camera_run = True
+        self.assertEqual(self.service.get_camera_metadata(), self.cap.metadata)
+        self.service.camera_run = False
+        self.assertIsNone(self.service.get_camera_metadata())
+        self.service.camera_run = True
+        self.cap.metadata = self.cap.metadata.model_copy(
+            update={"captured_at": time.time() - 10}
+        )
+        self.assertIsNone(self.service.get_camera_metadata())

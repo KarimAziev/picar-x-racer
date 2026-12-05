@@ -2,11 +2,7 @@
   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
     <div class="flex-1 min-w-0">
       <Field fieldClassName="[&_.tree-btn]:max-w-none!">
-        <span
-          v-tooltip="label"
-          class="truncate block font-bold"
-          v-if="label"
-        >
+        <span v-tooltip="label" class="truncate block font-bold" v-if="label">
           {{ label }}
         </span>
 
@@ -136,6 +132,7 @@
         fluid
         v-if="selectedDevice && (selectedDevice as any).max_width"
         label="FPS"
+        :tooltipHelp="cameraHelp.fps"
         allowEmpty
         fieldClassName="w-20 self-end"
         field="step-fps"
@@ -189,6 +186,7 @@
 </template>
 
 <script setup lang="ts">
+import { cameraHelp } from "@/features/settings/components/camera/help";
 import { ref, onMounted, computed, watch } from "vue";
 import type { InputNumberInputEvent } from "primevue/inputnumber";
 import type { TreeNode } from "@/types/tree";

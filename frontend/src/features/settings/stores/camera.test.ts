@@ -53,3 +53,28 @@ describe("camera metadata recovery", () => {
     expect(handleError).toHaveBeenCalledOnce();
   });
 });
+
+describe("measured camera controls", () => {
+  it("clears measurements after a failed refresh and rejects another camera's values", async () => {
+    const store = useStore();
+    store.data.device = "picamera2:/camera";
+    get.mockResolvedValue({
+      device: store.data.device,
+      captured_at: 123,
+      analogue_gain: 4,
+    });
+    await store.fetchMetadata();
+    expect(store.streamMetadata?.analogue_gain).toBe(4);
+    get.mockRejectedValue(new Error("Disconnected"));
+    await store.fetchMetadata();
+    expect(store.streamMetadata).toBeNull();
+    expect(store.metadataError).toContain("Disconnected");
+    get.mockResolvedValue({
+      device: "picamera2:/other",
+      captured_at: 123,
+      analogue_gain: 16,
+    });
+    await store.fetchMetadata();
+    expect(store.streamMetadata).toBeNull();
+  });
+});

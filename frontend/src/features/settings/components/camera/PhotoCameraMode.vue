@@ -1,6 +1,9 @@
 <template>
   <div class="flex flex-col gap-1 min-w-0">
-    <label for="photo-mode">Camera mode</label>
+    <div class="flex items-center gap-1">
+      <label for="photo-mode">Camera mode</label>
+      <TooltipHelp label="Camera mode help" :tooltip="cameraHelp.photoMode" />
+    </div>
     <Select
       class="w-full! max-w-none!"
       inputId="photo-mode"
@@ -37,6 +40,7 @@
           :key="field.key"
           :field="`photo-${field.key}`"
           :label="field.label"
+          :tooltipHelp="field.key === 'fps' ? cameraHelp.fps : undefined"
           inputClassName="w-full! max-w-none!"
           inputClass="w-full! max-w-none!"
           :modelValue="model[field.key]"
@@ -81,6 +85,8 @@
 </template>
 
 <script setup lang="ts">
+import TooltipHelp from "@/ui/TooltipHelp.vue";
+import { cameraHelp } from "@/features/settings/components/camera/help";
 import { computed, ref, watch } from "vue";
 import type { CameraSettings, Device } from "@/features/settings/interface";
 import {

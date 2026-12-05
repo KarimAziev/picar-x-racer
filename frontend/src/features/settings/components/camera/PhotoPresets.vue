@@ -2,7 +2,13 @@
   <div class="flex flex-col gap-3 min-w-0">
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div class="flex flex-col gap-1 min-w-0">
-        <label for="photo-preset" class="font-bold">Capture mode</label>
+        <div class="flex items-center gap-1">
+          <label for="photo-preset" class="font-bold">Capture mode</label>
+          <TooltipHelp
+            label="Capture mode help"
+            :tooltip="cameraHelp.capture"
+          />
+        </div>
         <Select
           class="w-full! max-w-none!"
           fluid
@@ -17,12 +23,6 @@
         />
       </div>
     </div>
-    <p class="text-sm text-muted-color">
-      Presets pause the preview while taking a fresh photo, then restore the
-      stream. When detection and media overlays are enabled, detection runs on
-      the captured photo. Presets are unavailable during video recording.
-      Current stream snapshots keep the stream effects and overlay settings.
-    </p>
     <div class="flex flex-wrap gap-2">
       <Button
         label="New preset"
@@ -80,21 +80,23 @@
           :devices="cameraStore.devices"
           :disabled="busy"
         />
-        <div class="flex flex-col gap-1 min-w-0">
-          <label for="photo-settle">Settling time (seconds)</label>
-          <InputNumber
-            class="w-full! max-w-none!"
-            inputClass="w-full! max-w-none!"
-            inputId="photo-settle"
-            v-model="draft.settle_seconds"
-            :min="0"
-            :max="5"
-            :step="0.1"
-            :maxFractionDigits="1"
-            fluid
-            :disabled="busy"
-          />
-        </div>
+        <NumberInputField
+          field="photo-settle"
+          label="Settling time (seconds)"
+          :tooltipHelp="cameraHelp.settling"
+          inputClassName="w-full! max-w-none!"
+          inputClass="w-full! max-w-none!"
+          fieldClassName="min-w-0 gap-1"
+          v-model="draft.settle_seconds"
+          :min="0"
+          :max="5"
+          :step="0.1"
+          :maxFractionDigits="1"
+          :invalid="!!outputErrors.settle_seconds"
+          :message="outputErrors.settle_seconds"
+          fluid
+          :disabled="busy"
+        />
       </div>
       <Button
         class="self-start"
@@ -120,7 +122,13 @@
       />
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div class="flex flex-col gap-1 min-w-0">
-          <label for="photo-format">File format</label>
+          <div class="flex items-center gap-1">
+            <label for="photo-format">File format</label>
+            <TooltipHelp
+              label="File format help"
+              tooltip="JPEG makes smaller files for sharing. PNG preserves the captured pixels without JPEG compression and usually creates larger files."
+            />
+          </div>
           <Select
             class="w-full! max-w-none!"
             fluid
@@ -132,19 +140,23 @@
             :disabled="busy"
           />
         </div>
-        <div v-if="draft.format === '.jpg'" class="flex flex-col gap-1 min-w-0">
-          <label for="photo-quality">JPEG quality</label>
-          <InputNumber
-            class="w-full! max-w-none!"
-            inputClass="w-full! max-w-none!"
-            inputId="photo-quality"
-            v-model="draft.quality"
-            :min="0"
-            :max="100"
-            fluid
-            :disabled="busy"
-          />
-        </div>
+        <NumberInputField
+          v-if="draft.format === '.jpg' || outputErrors.quality"
+          field="photo-quality"
+          label="JPEG quality"
+          tooltipHelp="Higher quality preserves more detail and makes larger files. Start around 90–95. Quality controls compression, not brightness or focus."
+          inputClassName="w-full! max-w-none!"
+          inputClass="w-full! max-w-none!"
+          fieldClassName="min-w-0 gap-1"
+          v-model="draft.quality"
+          :min="0"
+          :max="100"
+          :maxFractionDigits="0"
+          :invalid="!!outputErrors.quality"
+          :message="outputErrors.quality"
+          fluid
+          :disabled="busy"
+        />
         <div class="flex flex-col gap-1 min-w-0">
           <label for="photo-rotation">Rotation</label>
           <Select
@@ -178,10 +190,6 @@
         />
         Use GStreamer (V4L2 cameras)
       </label>
-      <p class="text-sm text-muted-color">
-        Settling time allows automatic exposure and focus to adjust before
-        capture.
-      </p>
       <div class="flex flex-wrap gap-2">
         <Button
           label="Save preset"
@@ -200,6 +208,18 @@
         />
       </div>
     </div>
+    <div
+      v-if="cameraStore.lastPhotoCapture?.camera_metadata"
+      class="flex flex-col gap-1 min-w-0"
+    >
+      <CameraReadings
+        label="Last captured photo"
+        :metadata="cameraStore.lastPhotoCapture.camera_metadata"
+      />
+      <p class="text-sm text-muted-color break-all">
+        {{ cameraStore.lastPhotoCapture.file }}
+      </p>
+    </div>
     <p
       v-if="settingsStore.photoSettingsError"
       role="alert"
@@ -211,18 +231,23 @@
 </template>
 
 <script setup lang="ts">
+import CameraReadings from "@/features/settings/components/camera/CameraReadings.vue";
+import NumberInputField from "@/ui/NumberInputField.vue";
+import TooltipHelp from "@/ui/TooltipHelp.vue";
+import { cameraHelp } from "@/features/settings/components/camera/help";
 import { computed, ref } from "vue";
 import {
   useCameraStore,
   useSettingsStore,
   useStreamStore,
 } from "@/features/settings/stores";
-import type { PhotoPreset } from "@/features/settings/photo";
+import type { PhotoPreset, PhotoPresetDraft } from "@/features/settings/photo";
 import {
   extractDeviceAPI,
   isGstreamerCapableApi,
 } from "@/features/settings/components/camera/util";
 import {
+  photoOutputErrors,
   photoCameraSettings,
   supportsPhotoMode,
 } from "@/features/settings/photo";
@@ -235,7 +260,7 @@ import { validCameraControls } from "@/features/settings/camera-controls";
 const cameraStore = useCameraStore();
 const settingsStore = useSettingsStore();
 const streamStore = useStreamStore();
-const draft = ref<PhotoPreset | null>(null);
+const draft = ref<PhotoPresetDraft | null>(null);
 const editorRevision = ref(0);
 const photo = computed(
   () => settingsStore.data.photo ?? { presets: [], selected_preset_id: null },
@@ -300,6 +325,9 @@ const preservedOfflineCamera = computed(() => {
     )
   );
 });
+const outputErrors = computed(() =>
+  draft.value ? photoOutputErrors(draft.value) : {},
+);
 const validDraft = computed(() => {
   const item = draft.value;
   return (
@@ -311,8 +339,7 @@ const validDraft = computed(() => {
     item.camera.width > 0 &&
     isNumber(item.camera.height) &&
     item.camera.height > 0 &&
-    isNumber(item.quality) &&
-    isNumber(item.settle_seconds)
+    Object.keys(outputErrors.value).length === 0
   );
 });
 
@@ -378,7 +405,13 @@ const selectCamera = (device: string) => {
 };
 const savePreset = async () => {
   if (!draft.value || !validDraft.value) return;
-  const preset = cloneDeep(draft.value);
+  const { quality, settle_seconds } = draft.value;
+  if (!isNumber(quality) || !isNumber(settle_seconds)) return;
+  const preset: PhotoPreset = {
+    ...cloneDeep(draft.value),
+    quality,
+    settle_seconds,
+  };
   preset.name = preset.name.trim();
   const presets = photo.value.presets.some((item) => item.id === preset.id)
     ? photo.value.presets.map((item) => (item.id === preset.id ? preset : item))

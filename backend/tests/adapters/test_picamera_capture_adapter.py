@@ -18,7 +18,10 @@ class TestPicameraCaptureAdapter(unittest.TestCase):
             "controls": {"FrameDurationLimits": (33333, 33333)},
         }
         self.frame = np.zeros((4, 4, 4), dtype=np.uint8)
-        self.camera.capture_array.return_value.get_result.return_value = self.frame
+        self.request = MagicMock()
+        self.request.make_array.return_value = self.frame
+        self.request.get_metadata.return_value = {}
+        self.camera.capture_request.return_value.get_result.return_value = self.request
         self.camera_class = MagicMock(return_value=self.camera)
         self.camera_class.global_camera_info.return_value = [
             {"Id": "/camera", "Num": 2}
@@ -37,11 +40,11 @@ class TestPicameraCaptureAdapter(unittest.TestCase):
         )
 
     def test_initial_timeout_closes_camera_and_identifies_device(self):
-        self.camera.capture_array.return_value.get_result.side_effect = TimeoutError()
+        self.camera.capture_request.return_value.get_result.side_effect = TimeoutError()
         with self.assertRaisesRegex(CameraDeviceError, r"/camera.*5.*seconds"):
             self.create_adapter()
-        self.camera.capture_array.assert_called_once_with(wait=False)
-        self.camera.capture_array.return_value.get_result.assert_called_once_with(
+        self.camera.capture_request.assert_called_once_with(wait=False)
+        self.camera.capture_request.return_value.get_result.assert_called_once_with(
             timeout=5.0
         )
         self.camera.cancel_all_and_flush.assert_called_once()
@@ -55,7 +58,7 @@ class TestPicameraCaptureAdapter(unittest.TestCase):
 
     def test_read_timeout_reports_device_error(self):
         adapter = self.create_adapter()
-        self.camera.capture_array.return_value.get_result.side_effect = TimeoutError()
+        self.camera.capture_request.return_value.get_result.side_effect = TimeoutError()
         with self.assertRaisesRegex(CameraDeviceError, r"/camera.*5.*seconds"):
             adapter.read()
         adapter.release()
@@ -85,9 +88,7 @@ class TestPicameraCaptureAdapter(unittest.TestCase):
             "main": {"format": "RGB888"},
             "controls": {},
         }
-        self.camera.capture_array.return_value.get_result.return_value = np.zeros(
-            (6, 8, 3), dtype=np.uint8
-        )
+        self.request.make_array.return_value = np.zeros((6, 8, 3), dtype=np.uint8)
         adapter = PicameraCaptureAdapter(
             "/camera", CameraSettings(width=8, height=6), PicameraService(), still=True
         )
@@ -168,6 +169,31 @@ class TestPicameraCaptureAdapter(unittest.TestCase):
     def test_release_cancellation_ends_read_without_device_error(self):
         adapter = self.create_adapter()
         adapter.release()
-        self.camera.capture_array.return_value.get_result.side_effect = CancelledError()
+        self.camera.capture_request.return_value.get_result.side_effect = (
+            CancelledError()
+        )
         success, _ = adapter.read()
         self.assertFalse(success)
+
+    def test_metadata_matches_frame_and_request_is_released(self):
+        self.request.get_metadata.return_value = {
+            "ExposureTime": 66645,
+            "AnalogueGain": 4.0,
+            "DigitalGain": 1.0,
+            "FrameDuration": 69669,
+        }
+        adapter = self.create_adapter()
+        self.assertIsNotNone(adapter.metadata)
+        assert adapter.metadata is not None
+        self.assertEqual(adapter.metadata.analogue_gain, 4)
+        self.assertEqual(adapter.metadata.exposure_time_us, 66645)
+        self.request.release.assert_called_once()
+        adapter.release()
+        self.assertIsNone(adapter.metadata)
+
+    def test_request_is_released_when_frame_conversion_fails(self):
+        self.request.make_array.side_effect = ValueError("bad frame")
+        with self.assertRaises(CameraDeviceError):
+            self.create_adapter()
+        self.request.release.assert_called_once()
+        self.camera.close.assert_called_once()

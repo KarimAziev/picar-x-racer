@@ -19,7 +19,7 @@ from app.exceptions.camera import (
 )
 from app.schemas.camera import CameraDevicesResponse, CameraSettings, PhotoResponse
 from app.schemas.photo import PhotoCaptureRequest, PhotoSettings
-from app.schemas.camera_controls import CameraControlCapabilities
+from app.schemas.camera_controls import CameraControlCapabilities, CameraMetadata
 from app.exceptions.detection import DetectionProcessError
 from app.types.detection import DetectionQueueData, DetectionResultData
 from app.util.doc_util import build_response_description
@@ -160,6 +160,14 @@ async def get_camera_controls(
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
+@router.get("/camera/metadata", response_model=CameraMetadata | None)
+async def get_camera_metadata(
+    camera_manager: Annotated["CameraService", Depends(deps.get_camera_service)],
+):
+    """Return recent measured stream controls, or null when unavailable."""
+    return await asyncio.to_thread(camera_manager.get_camera_metadata)
+
+
 @router.post(
     "/camera/capture-photo",
     response_model=PhotoResponse,
@@ -195,7 +203,8 @@ async def take_photo(
         if preset is None:
             raise HTTPException(status_code=404, detail="Photo preset not found")
         try:
-            frame = await camera_manager.capture_preset_photo(preset)
+            captured = await camera_manager.capture_preset_photo(preset)
+            frame = captured.frame
         except CameraBusyError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         except CameraShutdownInProgressError as error:
@@ -243,7 +252,7 @@ async def take_photo(
         )
         if not status:
             raise HTTPException(status_code=400, detail="Error saving photo")
-        return {"file": name}
+        return {"file": name, "camera_metadata": captured.metadata}
 
     if camera_manager.photo_capturing:
         raise HTTPException(status_code=409, detail="A photo capture is in progress")

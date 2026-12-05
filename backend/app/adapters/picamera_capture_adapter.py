@@ -1,6 +1,8 @@
 from concurrent.futures import CancelledError
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, Union, cast
 
+import time
+
 import cv2
 import numpy as np
 from app.core.gstreamer_parser import GStreamerParser
@@ -8,6 +10,7 @@ from app.core.logger import Logger
 from app.core.video_capture_abc import VideoCaptureABC
 from app.exceptions.camera import CameraDeviceError
 from app.schemas.camera import CameraSettings
+from app.schemas.camera_controls import CameraMetadata
 from app.adapters.picamera_camera_controls import (
     picamera_control_capabilities,
     picamera_control_values,
@@ -74,6 +77,7 @@ class PicameraCaptureAdapter(VideoCaptureABC):
         self.device = device
         self.still = still
         self._released = False
+        self._metadata: CameraMetadata | None = None
 
         device_id = GStreamerParser.strip_api_prefix(device)
         self.formats = formats
@@ -183,7 +187,11 @@ class PicameraCaptureAdapter(VideoCaptureABC):
         )
         self.control_capabilities.validate_controls(camera_settings.controls)
         if camera_settings.controls.requested:
-            self.picam2.set_controls(picamera_control_values(camera_settings.controls))
+            self.picam2.set_controls(
+                picamera_control_values(
+                    camera_settings.controls, self.control_capabilities
+                )
+            )
         logger.info("Picamera2 config: %s", config)
 
         frame_limits = config.get("controls", {}).get("FrameDurationLimits")
@@ -222,11 +230,30 @@ class PicameraCaptureAdapter(VideoCaptureABC):
 
         return self.picam2, CameraSettings(**updated_settings)
 
+    @property
+    def metadata(self) -> CameraMetadata | None:
+        return None if self._released else self._metadata
+
     def _capture_frame(self) -> np.ndarray:
         try:
-            job = self.picam2.capture_array(wait=False)
-            return cast(np.ndarray, job.get_result(timeout=self.FRAME_TIMEOUT_SECONDS))
+            job = self.picam2.capture_request(wait=False)
+            request = job.get_result(timeout=self.FRAME_TIMEOUT_SECONDS)
+            try:
+                frame = cast(np.ndarray, request.make_array("main"))
+                measured = request.get_metadata()
+                self._metadata = CameraMetadata(
+                    device=f"picamera2:{GStreamerParser.strip_api_prefix(self.device)}",
+                    captured_at=time.time(),
+                    exposure_time_us=measured.get("ExposureTime"),
+                    analogue_gain=measured.get("AnalogueGain"),
+                    digital_gain=measured.get("DigitalGain"),
+                    frame_duration_us=measured.get("FrameDuration"),
+                )
+                return frame
+            finally:
+                request.release()
         except TimeoutError as err:
+            self._metadata = None
             raise CameraDeviceError(
                 f"Picamera2 {self.device}: no frame received within "
                 f"{self.FRAME_TIMEOUT_SECONDS:g} seconds. "
@@ -238,7 +265,7 @@ class PicameraCaptureAdapter(VideoCaptureABC):
         """
         Capture a single frame from the camera.
         Returns a tuple: (success, frame).
-        In the Picamera2 case, we use capture_array() to get the frame.
+        Frame pixels and measurements come from the same completed request.
         """
         try:
             frame = self._capture_frame()

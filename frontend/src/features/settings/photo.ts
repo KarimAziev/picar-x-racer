@@ -1,3 +1,4 @@
+import { cameraRangeError } from "@/features/settings/camera-controls";
 import type { CameraSettings, Device } from "@/features/settings/interface";
 import { isNil, isNumber } from "@/util/guards";
 import {
@@ -72,4 +73,32 @@ export interface PhotoPreset {
 export interface PhotoSettings {
   presets: PhotoPreset[];
   selected_preset_id: string | null;
+}
+
+export type PhotoPresetDraft = Omit<
+  PhotoPreset,
+  "quality" | "settle_seconds"
+> & {
+  quality: number | null | undefined;
+  settle_seconds: number | null | undefined;
+};
+
+export function photoOutputErrors(
+  draft: Pick<PhotoPresetDraft, "quality" | "settle_seconds">,
+) {
+  const errors: Partial<Record<"quality" | "settle_seconds", string>> = {};
+  const quality = cameraRangeError(draft.quality, {
+    min: 0,
+    max: 100,
+    step: 1,
+    unit: "",
+  });
+  const settle = cameraRangeError(draft.settle_seconds, {
+    min: 0,
+    max: 5,
+    unit: "seconds",
+  });
+  if (quality) errors.quality = quality;
+  if (settle) errors.settle_seconds = settle;
+  return errors;
 }

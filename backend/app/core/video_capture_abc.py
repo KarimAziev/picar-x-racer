@@ -5,6 +5,7 @@ import numpy as np
 from app.core.logger import Logger
 from app.core.video_device_abc import VideoDeviceABC
 from app.schemas.camera import CameraSettings
+from app.schemas.camera_controls import CameraMetadata
 
 logger = Logger(name=__name__)
 
@@ -22,6 +23,11 @@ class VideoCaptureABC(metaclass=ABCMeta):
     def settings(self) -> CameraSettings:
         """Camera settings property that must be implemented in subclasses."""
         pass
+
+    @property
+    def metadata(self) -> CameraMetadata | None:
+        """Measured controls for the most recently read frame, when supported."""
+        return None
 
     @abstractmethod
     def read(self) -> Tuple[bool, np.ndarray]:

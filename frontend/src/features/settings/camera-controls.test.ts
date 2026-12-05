@@ -65,3 +65,34 @@ describe("camera control validation", () => {
     ).toBe(false);
   });
 });
+
+describe("gain validation", () => {
+  const caps: CameraControlCapabilities = {
+    ...capabilities,
+    gain_modes: ["auto", "manual"],
+    analogue_gain: { min: 1.12, max: 16, unit: "×" },
+    independent_gain: true,
+  };
+  it("allows manual exposure with automatic gain and rejects invalid manual gain", () => {
+    expect(
+      validCameraControls(
+        { exposure_mode: "manual", exposure_time_us: 10000, gain_mode: "auto" },
+        caps,
+      ),
+    ).toBe(true);
+    [undefined, 0, 17, NaN].forEach((analogue_gain) => {
+      expect(
+        validCameraControls({ gain_mode: "manual", analogue_gain }, caps),
+      ).toBe(false);
+    });
+    expect(
+      validCameraControls({ gain_mode: "manual", analogue_gain: 4 }, caps),
+    ).toBe(true);
+    expect(
+      validCameraControls(
+        { gain_mode: "manual", analogue_gain: 4 },
+        capabilities,
+      ),
+    ).toBe(false);
+  });
+});

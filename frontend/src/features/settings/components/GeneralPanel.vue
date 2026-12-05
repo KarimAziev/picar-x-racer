@@ -12,7 +12,7 @@
     <Fieldset legend="Stream" toggleable>
       <VideoSettings />
     </Fieldset>
-    <Fieldset legend="Exposure and focus" toggleable>
+    <Fieldset legend="Exposure, gain, and focus" toggleable>
       <StreamCameraControls />
     </Fieldset>
     <Fieldset legend="Photos" toggleable>

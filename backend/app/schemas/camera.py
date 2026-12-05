@@ -2,7 +2,7 @@ from typing import List, Optional, Union
 
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Annotated, Self
-from app.schemas.camera_controls import CameraControls
+from app.schemas.camera_controls import CameraControls, CameraMetadata
 
 
 class PhotoResponse(BaseModel):
@@ -15,6 +15,8 @@ class PhotoResponse(BaseModel):
         description="The the filename of the captured photo.",
         examples=["photo_2024-12-04-17-35-36.jpg"],
     )
+
+    camera_metadata: Optional[CameraMetadata] = None
 
 
 class CameraSettings(BaseModel):
