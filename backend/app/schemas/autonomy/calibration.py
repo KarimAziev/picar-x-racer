@@ -23,6 +23,7 @@ class CalibrationStart(BaseModel):
     stop_distance_m: float = Field(default=0.6, ge=0.2, le=5, allow_inf_nan=False)
     max_duration_s: float = Field(default=8, ge=2, le=15, allow_inf_nan=False)
     clear_path_confirmed: bool = False
+    automatic: bool = False
 
 
 class CalibrationHeartbeat(BaseModel):
@@ -61,7 +62,7 @@ class CalibrationTrial(BaseModel):
 
 
 class CalibrationApply(BaseModel):
-    trial_ids: list[str] = Field(min_length=1, max_length=30)
+    trial_ids: list[str] = Field(min_length=1, max_length=120)
 
     @model_validator(mode="after")
     def unique_trials(self) -> Self:
@@ -84,3 +85,6 @@ class CalibrationStatus(BaseModel):
     blockers: list[str] = Field(default_factory=list)
     trials: list[CalibrationTrial] = Field(default_factory=list)
     saved_config: dict[str, Any] | None = None
+    config_fingerprint: str = ""
+    front_clearance_m: float | None = None
+    rear_clearance_m: float | None = None

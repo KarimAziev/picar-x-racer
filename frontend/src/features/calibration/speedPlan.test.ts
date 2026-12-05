@@ -28,6 +28,26 @@ function trials(
 }
 
 describe("speed calibration plan", () => {
+  it("keeps every selected power through 50% in the measured curve", () => {
+    const samples = [20, 30, 40, 50].flatMap((power) => [
+      ...trials("forward", power, [power / 100, power / 100]),
+      ...trials("reverse", power, [power / 100, power / 100]),
+    ]);
+    expect(speedPlan(samples).steps.map((step) => step.power)).toEqual([
+      20, 20, 30, 30, 40, 40, 50, 50,
+    ]);
+    const selected = speedPlan(samples, [30, 50]);
+    expect(selected.complete).toBe(true);
+    expect(selected.steps.map((step) => step.power)).toEqual([30, 30, 50, 50]);
+    expect(selected.selectedIds).toHaveLength(8);
+    expect(
+      speedPlan(
+        samples.filter((t) => t.power_percent < 50),
+        [20, 30, 40, 50],
+      ).remaining,
+    ).toBe(4);
+  });
+
   it("advances through two repetitions in both directions at two power levels", () => {
     expect(speedPlan([]).next).toMatchObject({
       direction: "forward",

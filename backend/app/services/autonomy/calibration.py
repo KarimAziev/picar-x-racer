@@ -41,6 +41,10 @@ class CalibrationError(ValueError):
     """A recoverable setup or measurement failure suitable for display."""
 
 
+class DriveBoundary(CalibrationError):
+    """A distance or duration boundary requiring an immediate motor stop."""
+
+
 class ApplySettings(Protocol):
     async def __call__(
         self,
@@ -416,6 +420,9 @@ class GuidedCalibrationService:
             sensor_angle_deg=obs.sensor_angle,
             blockers=self.blockers(request, config, obs),
             trials=self.trials,
+            config_fingerprint=config_fingerprint(config),
+            front_clearance_m=self.drive_clearance(config, True),
+            rear_clearance_m=self.drive_clearance(config, False),
         )
 
     async def start(self, request: CalibrationStart) -> CalibrationStatus:
@@ -440,6 +447,10 @@ class GuidedCalibrationService:
                     "Confirm the robot is on a level surface with a clear path before starting."
                 )
             powered = request.kind in {"speed", "stopping"}
+            if request.automatic and not powered:
+                raise CalibrationError(
+                    "Automatic driving is available for speed and stopping measurements."
+                )
             max_power = min(
                 (motor.max_speed for motor in config.motors if motor.enabled), default=0
             )
@@ -505,6 +516,12 @@ class GuidedCalibrationService:
         self, identifier: str, message: CalibrationHeartbeat
     ) -> CalibrationStatus:
         async with self._lock:
+            if self.session is None and any(
+                trial.id == identifier for trial in self.trials
+            ):
+                # The watchdog can finish between client heartbeats. Deliver
+                # that terminal result without reacquiring the hardware lease.
+                return self.status()
             session = self._require(identifier)
             if message.sequence <= session.sequence:
                 raise CalibrationError("Out-of-order calibration command ignored.")
@@ -520,6 +537,9 @@ class GuidedCalibrationService:
                 await self._end(
                     "Calibration was stopped by another control. Start a new trial."
                 )
+                return self.status()
+            if session.request.automatic:
+                # Heartbeats renew the lease; the watchdog controls drive timing.
                 return self.status()
             if message.drive:
                 if session.request.kind not in {"speed", "stopping"}:
@@ -575,6 +595,32 @@ class GuidedCalibrationService:
                 ) from error
             return self.status()
 
+    def drive_clearance(self, config: HardwareConfig, front: bool) -> float | None:
+        scan = self.bus.latest(LIDAR_SCAN)
+        if (
+            scan is None
+            or not 0 <= self.clock() - scan.header.timestamp_monotonic_ns / 1e9 <= 0.3
+        ):
+            return None
+        transform = config.localization_sensors.lidar.transform
+        distances = []
+        for i, distance in enumerate(scan.ranges_m):
+            angle = (
+                scan.angle_min_rad + i * scan.angle_increment_rad + transform.yaw_rad
+            )
+            if (
+                not math.isfinite(distance)
+                or not scan.range_min_m < distance < scan.range_max_m
+            ):
+                continue
+            x, y = transform.x_m + distance * math.cos(
+                angle
+            ), transform.y_m + distance * math.sin(angle)
+            heading = math.atan2(y, x if front else -x)
+            if abs(heading) < math.radians(40):
+                distances.append(math.hypot(x, y))
+        return min(distances) if len(distances) >= 5 else None
+
     def _check_drive(self, session: Session) -> None:
         obs = self.observation(session.config)
         errors = self.blockers(session.request, session.config, obs)
@@ -608,40 +654,22 @@ class GuidedCalibrationService:
                 raise CalibrationError(
                     "Movement is opposite to the requested direction. Check motor direction before another trial."
                 )
-        scan = self.bus.latest(LIDAR_SCAN)
-        if scan is None:
-            raise CalibrationError("LiDAR readings stopped.")
-        front = session.request.direction == "forward"
-        transform = session.config.localization_sensors.lidar.transform
-        distances = []
-        for i, distance in enumerate(scan.ranges_m):
-            angle = (
-                scan.angle_min_rad + i * scan.angle_increment_rad + transform.yaw_rad
-            )
-            if (
-                not math.isfinite(distance)
-                or not scan.range_min_m < distance < scan.range_max_m
-            ):
-                continue
-            x, y = transform.x_m + distance * math.cos(
-                angle
-            ), transform.y_m + distance * math.sin(angle)
-            heading = math.atan2(y, x if front else -x)
-            if abs(heading) < math.radians(40):
-                distances.append(math.hypot(x, y))
-        if len(distances) < 5:
+        clearance = self.drive_clearance(
+            session.config, session.request.direction == "forward"
+        )
+        if clearance is None:
             raise CalibrationError(
                 "LiDAR cannot see enough of the driving direction. Keep the path in sensor view."
             )
-        if min(distances) <= session.request.stop_distance_m:
-            raise CalibrationError(
-                "The stopping boundary was reached. Move the robot back before another trial."
+        if clearance <= session.request.stop_distance_m:
+            raise DriveBoundary(
+                "The stopping boundary was reached. Start in the opposite direction or provide more clear space."
             )
         if (
             session.drive_started is not None
             and self.clock() - session.drive_started >= session.request.max_duration_s
         ):
-            raise CalibrationError(
+            raise DriveBoundary(
                 "The trial time limit was reached. Use a shorter run or more clear space."
             )
 
@@ -674,6 +702,11 @@ class GuidedCalibrationService:
                     if session.driving and reason is None:
                         try:
                             self._check_drive(session)
+                        except DriveBoundary as error:
+                            if session.request.automatic:
+                                await self._automatic_release(session)
+                            else:
+                                reason = str(error)
                         except CalibrationError as error:
                             reason = str(error)
                     if reason:
@@ -689,6 +722,8 @@ class GuidedCalibrationService:
                         await self._end("Wheel sensor restarted. Repeat the trial.")
                         break
                     session.observations.append(obs)
+                    if session.request.automatic:
+                        await self._automatic_tick(session)
         except asyncio.CancelledError:
             async with self._lock:
                 if self.session and self.session.id == identifier:
@@ -698,6 +733,56 @@ class GuidedCalibrationService:
             async with self._lock:
                 if self.session and self.session.id == identifier:
                     await self._end(f"Measurement stopped: {error}")
+
+    async def _automatic_release(self, session: Session) -> None:
+        await asyncio.to_thread(self.hardware.calibration_command, session.id, 0, 0.0)
+        session.driving = False
+        session.released = self.clock()
+
+    async def _automatic_tick(self, session: Session) -> None:
+        now = self.clock()
+        if session.drive_started is None:
+            # Wait for the initiating browser to establish its live lease.
+            if session.sequence < 0:
+                return
+            self._check_drive(session)
+            session.drive_started = now
+            session.driving = True
+            power = session.request.power_percent * (
+                1 if session.request.direction == "forward" else -1
+            )
+            await asyncio.to_thread(
+                self.hardware.calibration_command, session.id, power, 0.0
+            )
+        elif session.driving:
+            if now - session.drive_started >= min(3.0, session.request.max_duration_s):
+                await self._automatic_release(session)
+        elif session.released is not None and now - session.released >= 1.2:
+            if not self._settled(session):
+                if now - session.released >= 5:
+                    await self._end(
+                        "Stable stopped readings were not available within 5 seconds. Check LiDAR readings and the floor; accepted measurements are retained."
+                    )
+                return
+            await self._finish_session(session, CalibrationFinish())
+
+    def _settled(self, session: Session) -> bool:
+        if session.released is None:
+            return False
+        points = sorted(
+            {
+                obs.wall_time_s: obs.wall_m
+                for obs in session.observations
+                if obs.wall_time_s is not None
+                and obs.wall_m is not None
+                and obs.wall_time_s >= max(session.released + 0.3, self.clock() - 0.8)
+            }.items()
+        )
+        return (
+            len(points) >= 4
+            and points[-1][0] - points[0][0] >= 0.5
+            and abs(fit_speed(points)) <= 0.02
+        )
 
     async def _release(self, session: Session) -> None:
         self.session = None
@@ -720,7 +805,7 @@ class GuidedCalibrationService:
             return
         try:
             self.trials.append(self._trial(session, False, reason))
-            self.trials = self.trials[-60:]
+            self.trials = self.trials[-120:]
         finally:
             await self._release(session)
 
@@ -768,39 +853,40 @@ class GuidedCalibrationService:
                 raise CalibrationError(
                     "Release the driving button and wait for the robot to stop before finishing."
                 )
-            session.observations.append(self.observation(session.config))
-            try:
-                if self.hardware.calibration_interrupted:
-                    raise CalibrationError(
-                        "Calibration was interrupted. Repeat the trial."
-                    )
-                if session.fingerprint != config_fingerprint(
-                    self.settings.saved_settings
-                ):
-                    raise CalibrationError(
-                        "Settings changed during measurement. Repeat the trial."
-                    )
-                result = self.analyze(session, request)
-                if session.request.kind in {"speed", "stopping"}:
-                    self._power_ceiling = max(
-                        self._power_ceiling,
-                        min(100, session.request.power_percent + 10),
-                    )
-            except CalibrationError as error:
-                result = self._trial(session, False, str(error))
-                if (
-                    str(error).startswith("No measurable")
-                    and session.request.kind == "speed"
-                ):
-                    self._power_ceiling = max(
-                        self._power_ceiling,
-                        min(100, session.request.power_percent + 10),
-                    )
-            finally:
-                await self._release(session)
-            self.trials.append(result)
-            self.trials = self.trials[-60:]
-            return self.status()
+            return await self._finish_session(session, request)
+
+    async def _finish_session(
+        self, session: Session, request: CalibrationFinish
+    ) -> CalibrationStatus:
+        session.observations.append(self.observation(session.config))
+        try:
+            if self.hardware.calibration_interrupted:
+                raise CalibrationError("Calibration was interrupted. Repeat the trial.")
+            if session.fingerprint != config_fingerprint(self.settings.saved_settings):
+                raise CalibrationError(
+                    "Settings changed during measurement. Repeat the trial."
+                )
+            result = self.analyze(session, request)
+            if session.request.kind in {"speed", "stopping"}:
+                self._power_ceiling = max(
+                    self._power_ceiling,
+                    min(100, session.request.power_percent + 10),
+                )
+        except CalibrationError as error:
+            result = self._trial(session, False, str(error))
+            if (
+                str(error).startswith("No measurable")
+                and session.request.kind == "speed"
+            ):
+                self._power_ceiling = max(
+                    self._power_ceiling,
+                    min(100, session.request.power_percent + 10),
+                )
+        finally:
+            await self._release(session)
+        self.trials.append(result)
+        self.trials = self.trials[-120:]
+        return self.status()
 
     def analyze(self, session: Session, request: CalibrationFinish) -> CalibrationTrial:
         observations = session.observations
@@ -948,7 +1034,7 @@ class GuidedCalibrationService:
                 windows.append(direction * fit_speed(window))
         if len(windows) < 3:
             raise CalibrationError(
-                "Not enough steady movement. Try holding drive for at least 2 seconds with more clear space."
+                "Not enough steady movement. Provide a longer clear path between the front and rear stop boundaries."
             )
         speed = statistics.median(windows)
         if speed < -0.01:
@@ -959,9 +1045,12 @@ class GuidedCalibrationService:
             raise CalibrationError(
                 "No measurable movement at this power. Check the motor direction or increase power by 10% for the next trial."
             )
-        if min(windows) < speed * 0.8 or max(windows) > speed * 1.2:
+        tolerance = max(speed * 0.2, 0.01)
+        if min(windows) < speed - tolerance or max(windows) > speed + tolerance:
             raise CalibrationError(
-                "Speed varied by more than 20%. Use a level floor and a longer steady run."
+                f"Speed was not steady: {min(windows):.3f}–{max(windows):.3f} m/s "
+                f"around {speed:.3f} m/s. Allowed variation is ±{tolerance:.3f} m/s. "
+                "Check for wheel slip and stable LiDAR wall readings."
             )
         if any(
             obs.ticks is None or obs.wall_m is None
@@ -988,7 +1077,11 @@ class GuidedCalibrationService:
             raise CalibrationError(
                 "Wheel readings disagree with straight travel. Check encoder direction and wheel slip."
             )
-        after = [(t, d) for t, d in points if t >= session.released + 0.3]
+        after = [
+            (t, d)
+            for t, d in points
+            if t >= max(session.released + 0.3, self.clock() - 0.8)
+        ]
         if len(after) < 3 or abs(fit_speed(after)) > 0.02:
             raise CalibrationError(
                 "The robot has not settled after stopping. Wait, then record another trial."
@@ -1252,6 +1345,27 @@ class GuidedCalibrationService:
                 calibration_step=step,
                 expected=self.settings.saved_settings.model_copy(deep=True),
             )
+            if step == "speed":
+                # Each speed run records coasting as well. These measurements
+                # share the physical setup used for the newly saved curve.
+                selected = [t for t in self.trials if t.id in request.trial_ids]
+                fingerprint = config_fingerprint(self.settings.saved_settings)
+                for direction in ("forward", "reverse"):
+                    directional = [t for t in selected if t.direction == direction]
+                    highest = max(t.power_percent for t in directional)
+                    self.trials.extend(
+                        trial.model_copy(
+                            update={
+                                "id": uuid.uuid4().hex,
+                                "kind": "stopping",
+                                "config_fingerprint": fingerprint,
+                            }
+                        )
+                        for trial in directional
+                        if trial.power_percent == highest
+                        and trial.stopping_distance_m is not None
+                    )
+                self.trials = self.trials[-120:]
             result = self.status()
             result.saved_config = saved.model_dump(mode="json", exclude_unset=True)
             return result

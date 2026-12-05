@@ -100,6 +100,8 @@ describe("guided calibration workflow", () => {
       });
       button("Driving speed").click();
       await flush();
+      button("Individual measurements").click();
+      await flush();
       expect(root.textContent).toContain("Calibration saved");
       expect(root.textContent).not.toContain(
         "successful measurements remaining",
@@ -133,6 +135,8 @@ describe("guided calibration workflow", () => {
     }));
     get.mockResolvedValue({ ...status, max_power_percent: 50, trials });
     button("Stopping distance").click();
+    await flush();
+    button("Individual measurements").click();
     await flush();
     await flush();
     expect(root.textContent).toContain("Do these measurements look right?");
@@ -179,6 +183,8 @@ describe("guided calibration workflow", () => {
     get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
     button("Stopping distance").click();
     await flush();
+    button("Individual measurements").click();
+    await flush();
     expect(root.textContent).toContain(
       "Reverse, away from the wall · 35% power",
     );
@@ -208,6 +214,8 @@ describe("guided calibration workflow", () => {
     ];
     get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
     button("Driving speed").click();
+    await flush();
+    button("Individual measurements").click();
     await flush();
     await flush();
     expect(post).toHaveBeenCalledWith("px/api/calibration/preview", {
@@ -258,6 +266,8 @@ describe("guided calibration workflow", () => {
     );
     button("Driving speed").click();
     await flush();
+    button("Individual measurements").click();
+    await flush();
     button("Ready — prepare drive").click();
     await flush();
     button("Hold to drive").dispatchEvent(
@@ -297,6 +307,8 @@ describe("guided calibration workflow", () => {
     async (action) => {
       button("Driving speed").click();
       await flush();
+      button("Individual measurements").click();
+      await flush();
       button("Ready — prepare drive").click();
       await flush();
       button("Hold to drive").dispatchEvent(
@@ -321,6 +333,8 @@ describe("guided calibration workflow", () => {
 
   it("waits for the release acknowledgement before scheduling recording", async () => {
     button("Driving speed").click();
+    await flush();
+    button("Individual measurements").click();
     await flush();
     button("Ready — prepare drive").click();
     await flush();
@@ -365,6 +379,8 @@ describe("guided calibration workflow", () => {
     post.mockRejectedValueOnce(new Error("Connection lost"));
     button("Driving speed").click();
     await flush();
+    button("Individual measurements").click();
+    await flush();
     await flush();
     expect(button("Retry result")).toBeTruthy();
     button("Retry result").click();
@@ -383,6 +399,8 @@ describe("guided calibration workflow", () => {
     get.mockResolvedValue({ ...status, max_power_percent: 40, trials });
     button("Driving speed").click();
     await flush();
+    button("Individual measurements").click();
+    await flush();
     await flush();
     button("Repeat measurements").click();
     await flush();
@@ -400,6 +418,8 @@ describe("guided calibration workflow", () => {
     const accepted = speedTrials("forward", 20, [0.06])[0];
     get.mockResolvedValue({ ...status, trials: [accepted] });
     button("Driving speed").click();
+    await flush();
+    button("Individual measurements").click();
     await flush();
     button("Ready — prepare drive").click();
     await flush();

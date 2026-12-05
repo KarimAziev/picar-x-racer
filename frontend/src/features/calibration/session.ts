@@ -24,6 +24,7 @@ export interface Trial {
   sensor_angle_deg: number | null;
   steering_degrees: number | null;
   stopping_distance_m: number | null;
+  config_fingerprint?: string;
 }
 export interface CalibrationStatus {
   active: boolean;
@@ -39,6 +40,9 @@ export interface CalibrationStatus {
   blockers: string[];
   trials: Trial[];
   saved_config?: Record<string, unknown>;
+  config_fingerprint?: string;
+  front_clearance_m?: number | null;
+  rear_clearance_m?: number | null;
 }
 export const calibrationPath = "px/api/calibration";
 export const calibrationError = (error: unknown): string => {

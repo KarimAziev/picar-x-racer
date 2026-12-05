@@ -60,6 +60,12 @@
     <p v-else class="mt-2">
       Start a mapping session in the Autonomy workspace.
     </p>
+    <p class="mt-3">
+      Driving speed calibration sets the available speed range. To drive at
+      40% or 50% motor power, include those levels in Robot settings → Driving
+      speed, save the measurements, then measure Stopping distance at the new
+      maximum speed.
+    </p>
     <div
       v-if="hasManagedFeatures"
       class="mt-4 border-t border-blue-300 pt-4 dark:border-blue-800"

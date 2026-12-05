@@ -92,6 +92,7 @@
     </div>
     <template v-else>
       <h3 class="mt-5 text-lg font-semibold">{{ guide.title }}</h3>
+      <button v-if="powered && !sessionId" type="button" class="guide-secondary mt-3" @click="manualPowered = !manualPowered">{{ manualPowered ? "Automatic calibration" : "Individual measurements" }}</button>
       <p
         v-if="activeProgress && !powered"
         class="mt-2 text-sm"
@@ -109,7 +110,7 @@
         {{ activeProgress.label }} — {{ activeProgress.detail }}
       </p>
       <ol
-        v-if="kind !== 'body' && kind !== 'mounting'"
+        v-if="kind !== 'body' && kind !== 'mounting' && (!powered || manualPowered)"
         class="my-4 flex gap-4 border-b border-slate-400/30 pb-3 text-sm"
         aria-label="Calibration progress"
       >
@@ -147,6 +148,13 @@
         v-if="kind === 'body' || kind === 'mounting'"
         :key="kind"
         :kind="kind"
+      />
+      <AutomaticCalibration
+        v-else-if="powered && !manualPowered"
+        :key="kind!"
+        :kind="kind as 'speed' | 'stopping'"
+        :suspended="suspended"
+        @open-section="$emit('open-section', $event)"
       />
       <template v-else>
         <div
@@ -623,6 +631,7 @@ import { stoppingPlan } from "@/features/calibration/stoppingPlan";
 import { speedPlan, speedStepLabel } from "@/features/calibration/speedPlan";
 import { useRobotStore } from "@/features/settings/stores";
 import type { Data } from "@/features/settings/stores/robot";
+import AutomaticCalibration from "./AutomaticCalibration.vue";
 import ManualMeasurements from "@/features/calibration/ManualMeasurements.vue";
 import {
   guideProgress,
@@ -645,6 +654,7 @@ defineEmits<{ "open-section": [section: string] }>();
 const props = defineProps<{ suspended?: boolean }>();
 const store = useRobotStore();
 const phase = ref(0);
+const manualPowered = ref(false);
 const kind = ref<GuideKind | null>(null),
   status = ref<CalibrationStatus | null>(null);
 const guide = computed(() => guides.find((g) => g.kind === kind.value));
@@ -773,6 +783,7 @@ let lease: CalibrationLease | null = null,
 const reading = (value: number | null, digits: number, unit: string) =>
   value === null ? "Waiting for sensor…" : `${value.toFixed(digits)} ${unit}`;
 function choose(value: GuideKind | null) {
+  manualPowered.value = false;
   clearRecordingTimer();
   excludedTrialIds.value = [];
   saved.value = false;

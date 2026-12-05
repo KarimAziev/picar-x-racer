@@ -69,7 +69,7 @@ export const guides: {
   {
     kind: "speed",
     title: "Driving speed",
-    description: "Measure real speed at several motor power levels.",
+    description: "Set the calibrated driving range for Mapping setup by measuring speed at your chosen motor powers.",
     steps: [
       "Complete Body measurements and Straighten the wheels first. Check that the LiDAR and drive encoders are reporting readings, and that the drive motor and steering servo are enabled in Advanced settings. Position the robot facing a broad, flat wall, with a clear driving path between the robot and the wall.",
       "Hold Drive for at least 2 seconds while the wheels stay straight, then release to stop. Wait one second before recording. Stop well before the boundary. For reverse trials, keep facing the wall and clear the space behind the robot too.",
@@ -79,7 +79,7 @@ export const guides: {
   {
     kind: "stopping",
     title: "Stopping distance",
-    description: "Measure how far the robot rolls after you release Drive.",
+    description: "Measure coasting distance to set LiDAR stopping margins.",
     steps: [
       "Complete Body measurements and Driving speed first. Face a flat wall, clear the driving path, and select the highest calibrated power for this direction. Use the same floor and load you expect to drive with.",
       "Hold Drive for at least 2 seconds until speed is steady, then release and wait one second before recording. Never use the wall as a physical stop.",

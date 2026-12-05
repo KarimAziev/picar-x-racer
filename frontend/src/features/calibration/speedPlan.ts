@@ -27,7 +27,7 @@ function consistentTrials(trials: SpeedTrial[]): SpeedTrial[] {
   }, []);
 }
 
-export function speedPlan(trials: Trial[]) {
+export function speedPlan(trials: Trial[], requestedLevels?: number[]) {
   const accepted = trials.filter(
     (trial): trial is SpeedTrial =>
       trial.kind === "speed" &&
@@ -41,11 +41,13 @@ export function speedPlan(trials: Trial[]) {
   ].sort((a, b) => a - b);
   const first = recordedLevels[0] ?? 20;
   const levels =
-    recordedLevels.length >= 2
-      ? recordedLevels.slice(0, 2)
-      : [first, first < 100 ? Math.min(100, first + 10) : 90].sort(
-          (a, b) => a - b,
-        );
+    requestedLevels !== undefined
+      ? [...new Set(requestedLevels)].sort((a, b) => a - b)
+      : recordedLevels.length >= 2
+        ? recordedLevels
+        : [first, first < 100 ? Math.min(100, first + 10) : 90].sort(
+            (a, b) => a - b,
+          );
   const directions: Trial["direction"][] = ["forward", "reverse"];
   const steps: SpeedStep[] = levels.flatMap((power) =>
     directions.map((direction) => ({

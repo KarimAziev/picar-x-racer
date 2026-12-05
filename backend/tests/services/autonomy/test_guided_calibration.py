@@ -112,6 +112,129 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.service.stop()
 
+    async def test_automatic_run_drives_stops_and_records_without_hold(self):
+        result = await self.service.start(
+            CalibrationStart(
+                kind="speed",
+                automatic=True,
+                clear_path_confirmed=True,
+            )
+        )
+        identifier = result.session_id
+        assert identifier is not None
+        await self.service.heartbeat(identifier, CalibrationHeartbeat(sequence=1))
+        session = self.service.session
+        assert session is not None
+        await self.service._automatic_tick(session)
+        self.assertEqual(self.hardware.power, 20)
+        for index in range(1, 46):
+            self.now = 10 + index * 0.1
+            self.publish(ticks=min(index, 30) * 10, distance=3 - min(index, 30) * 0.02)
+            session.observations.append(self.service.observation(self.config))
+            await self.service._automatic_tick(session)
+            if self.service.session is None:
+                break
+        self.assertIsNone(self.service.session)
+        self.assertEqual(self.hardware.power, 0)
+        self.assertTrue(self.service.trials[-1].accepted)
+        self.assertAlmostEqual(self.service.trials[-1].mean_speed_mps or 0, 0.2)
+        self.assertEqual(self.service.status().max_power_percent, 30)
+
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from app.api import robot_deps
+        from app.api.control.calibration import router
+
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[robot_deps.get_guided_calibration_service] = (
+            lambda: self.service
+        )
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            terminal = await client.post(
+                f"/px/api/calibration/{identifier}/heartbeat",
+                json={"sequence": 2, "drive": False},
+            )
+        self.assertEqual(terminal.status_code, 200)
+        self.assertFalse(terminal.json()["active"])
+        self.assertTrue(terminal.json()["trials"][-1]["accepted"])
+        self.assertIsNone(self.hardware.owner)
+
+    async def test_automatic_run_waits_for_client_and_expires_without_heartbeat(self):
+        result = await self.service.start(
+            CalibrationStart(
+                kind="speed",
+                automatic=True,
+                clear_path_confirmed=True,
+            )
+        )
+        session = self.service.session
+        assert session is not None and result.session_id is not None
+        await self.service._automatic_tick(session)
+        self.assertEqual(self.hardware.power, 0)
+        await self.service.heartbeat(
+            result.session_id, CalibrationHeartbeat(sequence=1)
+        )
+        await self.service._automatic_tick(session)
+        self.assertEqual(self.hardware.power, 20)
+        self.now += 0.4
+        self.publish()
+        await asyncio.sleep(0.08)
+        self.assertEqual(self.hardware.power, 0)
+        self.assertIsNone(self.service.session)
+
+    async def test_automatic_boundary_stops_then_records_instead_of_discarding(self):
+        result = await self.service.start(
+            CalibrationStart(
+                kind="speed",
+                automatic=True,
+                clear_path_confirmed=True,
+            )
+        )
+        assert result.session_id is not None
+        await self.service.heartbeat(
+            result.session_id, CalibrationHeartbeat(sequence=1)
+        )
+        session = self.service.session
+        assert session is not None
+        await self.service._automatic_tick(session)
+        for index in range(1, 26):
+            self.now = 10 + index * 0.1
+            self.publish(ticks=index * 10, distance=1.0 - index * 0.02)
+            session.observations.append(self.service.observation(self.config))
+        session.heartbeat = self.now
+        await asyncio.sleep(0.07)
+        self.assertEqual(self.hardware.power, 0)
+        self.assertIsNotNone(self.service.session)
+        self.assertIsNotNone(session.released)
+        self.assertFalse(self.service.trials)
+
+    def test_settling_uses_recent_stationary_readings_after_coasting(self):
+        session = self.speed_session()
+        session.observations = session.observations[:31]
+        session.observations.extend(
+            observation(13 + i * 0.1, 300, 3.4 - min(i, 9) * 0.01) for i in range(1, 21)
+        )
+        self.now = 15
+        self.assertTrue(self.service._settled(session))
+        trial = self.service.analyze(session, CalibrationFinish())
+        self.assertTrue(trial.accepted)
+        self.assertAlmostEqual(trial.stopping_distance_m or 0, 0.09)
+
+    async def test_automatic_unsettled_timeout_preserves_rejection(self):
+        session = self.speed_session()
+        session.request.automatic = True
+        session.observations = session.observations[:31]
+        self.service.session = session
+        self.hardware.acquire_calibration(session.id)
+        self.now = 18.1
+        await self.service._automatic_tick(session)
+        self.assertIsNone(self.service.session)
+        self.assertEqual(self.hardware.power, 0)
+        self.assertIn("5 seconds", self.service.trials[-1].reason)
+
     async def test_saved_speed_curves_allow_stopping_at_calibrated_power(self):
         self.config.motion_control = self.config.motion_control.model_validate(
             {
@@ -750,6 +873,51 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
             result.saved_config, {"pose_estimation": {"imu_yaw_bias_radps": 0.012}}
         )
         self.assertFalse(self.config.pose_estimation.enabled)
+
+    async def test_speed_apply_reuses_highest_power_coasting_for_stopping_review(self):
+        self.service.trials = [
+            self.service._trial(
+                self.session("speed", direction=direction, power_percent=power),
+                True,
+                "Measured",
+                mean_speed_mps=power / 100,
+                stopping_distance_m=0.03,
+            ).model_copy(update={"id": f"{direction}-{power}-{n}"})
+            for direction in ("forward", "reverse")
+            for power in (20, 30, 40, 50)
+            for n in (1, 2)
+        ]
+
+        async def apply_settings(
+            changes: PartialHardwareConfig, *, calibration_step=None, expected=None
+        ) -> PartialHardwareConfig:
+            self.config.motion_control = self.config.motion_control.model_validate(
+                {
+                    **self.config.motion_control.model_dump(),
+                    **changes.model_dump(exclude_unset=True)["motion_control"],
+                }
+            )
+            return changes
+
+        self.service.apply_settings = apply_settings
+        await self.service.apply(
+            CalibrationApply(trial_ids=[t.id for t in self.service.trials])
+        )
+        stopping = [t for t in self.service.trials if t.kind == "stopping"]
+        self.assertEqual(len(stopping), 4)
+        self.assertTrue(
+            all(
+                t.power_percent == 50
+                and t.config_fingerprint == config_fingerprint(self.config)
+                for t in stopping
+            )
+        )
+        proposal = self.service.proposed_update(
+            CalibrationApply(trial_ids=[t.id for t in stopping])
+        )
+        self.assertGreaterEqual(
+            proposal["lidar_safety"]["stop_distance_m"], 0.3 + 0.03 + 0.5 * 0.35 + 0.1
+        )
 
     async def test_apply_failure_preserves_trials(self):
         session = self.session("imu_bias")
