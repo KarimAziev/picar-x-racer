@@ -1,6 +1,8 @@
 <template>
   <SelectField
     :class="class"
+    inputClassName="w-full! max-w-none!"
+    fluid
     label="Video format"
     field="format"
     v-model="streamStore.data.format"

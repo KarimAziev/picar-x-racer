@@ -1,5 +1,5 @@
 <template>
-  <div class="flex flex-col gap-3 min-w-0">
+  <div class="flex flex-col gap-1 min-w-0">
     <label for="photo-mode">Camera mode</label>
     <Select
       class="w-full! max-w-none!"

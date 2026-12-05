@@ -1,5 +1,5 @@
 <template>
-  <div class="flex gap-2">
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
     <div class="flex-1 min-w-0 flex flex-col gap-2">
       <VideoFormatSelect />
       <VideoQualitySelect />

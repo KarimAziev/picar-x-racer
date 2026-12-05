@@ -1,18 +1,22 @@
 <template>
   <div class="flex flex-col gap-3 min-w-0">
-    <label for="photo-preset" class="font-bold">Capture mode</label>
-    <Select
-      class="w-full! max-w-none!"
-      fluid
-      inputId="photo-preset"
-      placeholder="Current stream snapshot"
-      :modelValue="photo.selected_preset_id"
-      :options="presetOptions"
-      optionLabel="label"
-      optionValue="value"
-      :disabled="busy"
-      @update:modelValue="selectPreset"
-    />
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div class="flex flex-col gap-1 min-w-0">
+        <label for="photo-preset" class="font-bold">Capture mode</label>
+        <Select
+          class="w-full! max-w-none!"
+          fluid
+          inputId="photo-preset"
+          placeholder="Current stream snapshot"
+          :modelValue="photo.selected_preset_id"
+          :options="presetOptions"
+          optionLabel="label"
+          optionValue="value"
+          :disabled="busy"
+          @update:modelValue="selectPreset"
+        />
+      </div>
+    </div>
     <p class="text-sm text-muted-color">
       Presets pause the preview while taking a fresh photo, then restore the
       stream. When detection and media overlays are enabled, detection runs on
@@ -44,34 +48,56 @@
     </div>
 
     <div v-if="draft" class="flex flex-col gap-3 min-w-0">
-      <label for="photo-name">Preset name</label>
-      <InputText
-        class="w-full! max-w-none!"
-        fluid
-        id="photo-name"
-        v-model="draft.name"
-        :maxlength="100"
-        :disabled="busy"
-      />
-      <label for="photo-camera">Camera</label>
-      <Select
-        class="w-full! max-w-none!"
-        fluid
-        inputId="photo-camera"
-        :modelValue="draft.camera.device"
-        :options="cameraOptions"
-        optionLabel="label"
-        optionValue="value"
-        :disabled="busy"
-        @update:modelValue="selectCamera"
-      />
-      <PhotoCameraMode
-        :key="editorRevision"
-        v-model="draft.camera"
-        :devices="cameraStore.devices"
-        :disabled="busy"
-      />
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="flex flex-col gap-1 min-w-0">
+          <label for="photo-name">Preset name</label>
+          <InputText
+            class="w-full! max-w-none!"
+            fluid
+            id="photo-name"
+            v-model="draft.name"
+            :maxlength="100"
+            :disabled="busy"
+          />
+        </div>
+        <div class="flex flex-col gap-1 min-w-0">
+          <label for="photo-camera">Camera</label>
+          <Select
+            class="w-full! max-w-none!"
+            fluid
+            inputId="photo-camera"
+            :modelValue="draft.camera.device"
+            :options="cameraOptions"
+            optionLabel="label"
+            optionValue="value"
+            :disabled="busy"
+            @update:modelValue="selectCamera"
+          />
+        </div>
+        <PhotoCameraMode
+          :key="editorRevision"
+          v-model="draft.camera"
+          :devices="cameraStore.devices"
+          :disabled="busy"
+        />
+        <div class="flex flex-col gap-1 min-w-0">
+          <label for="photo-settle">Settling time (seconds)</label>
+          <InputNumber
+            class="w-full! max-w-none!"
+            inputClass="w-full! max-w-none!"
+            inputId="photo-settle"
+            v-model="draft.settle_seconds"
+            :min="0"
+            :max="5"
+            :step="0.1"
+            :maxFractionDigits="1"
+            fluid
+            :disabled="busy"
+          />
+        </div>
+      </div>
       <Button
+        class="self-start"
         label="Refresh cameras"
         text
         :loading="cameraStore.loading"
@@ -140,21 +166,6 @@
             :options="streamStore.enhancers"
             showClear
             placeholder="None"
-            :disabled="busy"
-          />
-        </div>
-        <div class="flex flex-col gap-1 min-w-0">
-          <label for="photo-settle">Settling time (seconds)</label>
-          <InputNumber
-            class="w-full! max-w-none!"
-            inputClass="w-full! max-w-none!"
-            inputId="photo-settle"
-            v-model="draft.settle_seconds"
-            :min="0"
-            :max="5"
-            :step="0.1"
-            :maxFractionDigits="1"
-            fluid
             :disabled="busy"
           />
         </div>

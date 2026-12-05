@@ -1,6 +1,8 @@
 <template>
   <SelectField
     :class="class"
+    inputClassName="w-full! max-w-none!"
+    fluid
     label="Video Quality"
     field="video_feed_quality"
     v-model="streamStore.data.quality"

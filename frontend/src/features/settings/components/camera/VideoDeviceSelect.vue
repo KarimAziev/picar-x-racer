@@ -1,10 +1,10 @@
 <template>
-  <div class="flex gap-2">
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
     <div class="flex-1 min-w-0">
-      <Field>
+      <Field fieldClassName="[&_.tree-btn]:max-w-none!">
         <span
           v-tooltip="label"
-          class="truncated-label truncate block font-bold"
+          class="truncate block font-bold"
           v-if="label"
         >
           {{ label }}
@@ -47,6 +47,8 @@
         field="video-size-preset"
         v-if="isStepwiseDevice(selectedDevice)"
         label="Resolutions Presets"
+        inputClassName="w-full! max-w-none!"
+        fluid
         :filter="false"
         v-model="stepwisePresetValue"
         :options="stepwisePresetOptions"

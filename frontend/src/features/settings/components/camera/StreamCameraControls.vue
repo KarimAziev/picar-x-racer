@@ -8,6 +8,7 @@
       :disabled="busy"
     />
     <Button
+      class="self-start"
       label="Apply camera controls"
       :disabled="busy || !valid || !camera.data.device"
       :loading="camera.loading"

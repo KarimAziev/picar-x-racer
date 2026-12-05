@@ -2,7 +2,6 @@
   <div class="flex flex-col gap-4">
     <SelectField
       field="robot-model"
-      inputClassName="w-full! max-w-none!"
       label="Robot model"
       aria-label="Robot model"
       v-model="store.data.robot_model.model"

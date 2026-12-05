@@ -1,6 +1,8 @@
 <template>
   <SelectField
     :class="class"
+    inputClassName="w-full! max-w-none!"
+    fluid
     optionLabel="label"
     optionValue="value"
     label="Video Effect"
