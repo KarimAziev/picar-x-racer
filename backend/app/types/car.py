@@ -20,6 +20,7 @@ class CarServiceState(PicarBaseState):
     camTilt: float
     maxSpeed: Union[int, None]
     allowedSpeedLevels: list[int]
+    estimatedSpeedMps: float | None
     avoidObstacles: bool
     distance: float
     autoMeasureDistanceMode: Union[bool, None]

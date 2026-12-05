@@ -192,6 +192,51 @@ class TestCarServiceMotionControl(unittest.IsolatedAsyncioTestCase):
         await self.car.broadcast(only_changed=True)
         self.assertEqual(broadcaster.call_args.args[0]["payload"]["speed"], 0)
 
+    async def test_estimated_speed_uses_applied_power_and_survives_broadcast(
+        self,
+    ) -> None:
+        broadcaster = AsyncMock()
+        self.car.connection_manager = cast(
+            Any, SimpleNamespace(broadcast_json=broadcaster)
+        )
+        await self.car.handle_move({"direction": 1, "speed": 40})
+        await self.car.broadcast()
+        payload = json.loads(json.dumps(broadcaster.call_args.args[0]))["payload"]
+        self.assertEqual(payload["speed"], 40)
+        self.assertEqual(payload["estimatedSpeedMps"], 0.4)
+        await self.car.handle_move({"direction": -1, "speed": 40})
+        self.assertEqual(self.car.current_state["estimatedSpeedMps"], -0.2)
+        await self.car.handle_stop()
+        self.assertEqual(self.car.current_state["estimatedSpeedMps"], 0)
+
+    def test_estimated_speed_uses_active_curve_and_unknown_power_is_unavailable(
+        self,
+    ) -> None:
+        self.motion = MotionControlService(
+            MotionArbiter(MotionLimits(0.5, 0.4, math.radians(30))),
+            HardwareController(
+                self.hardware,
+                LinearActuatorTranslator(
+                    ActuationCalibration(
+                        max_forward_speed_mps=0.5,
+                        max_reverse_speed_mps=0.4,
+                        max_abs_steering_angle_rad=math.radians(30),
+                        forward_speed_curve=((20, 0.05), (50, 0.5)),
+                        reverse_speed_curve=((20, 0.04), (50, 0.4)),
+                    )
+                ),
+            ),
+        )
+        self.car.motion_control_service = self.motion
+        self.hardware.forward(30)
+        self.assertAlmostEqual(self.car.current_state["estimatedSpeedMps"] or 0, 0.2)
+        self.hardware.backward(30)
+        self.assertAlmostEqual(self.car.current_state["estimatedSpeedMps"] or 0, -0.16)
+        self.hardware.forward(60)
+        self.assertIsNone(self.car.current_state["estimatedSpeedMps"])
+        self.car.motion_control_service = None
+        self.assertIsNone(self.car.current_state["estimatedSpeedMps"])
+
     async def test_limit_presets_follow_running_calibration(self) -> None:
         self.motion = MotionControlService(
             MotionArbiter(MotionLimits(1, 0.5, math.radians(30))),

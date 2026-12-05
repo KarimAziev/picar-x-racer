@@ -15,6 +15,7 @@ from app.schemas.autonomy.calibration import (
     CalibrationFinish,
     CalibrationHeartbeat,
     CalibrationKind,
+    CalibrationLidarStatus,
     CalibrationStart,
     CalibrationStatus,
     CalibrationTrial,
@@ -75,6 +76,7 @@ class Observation:
     gyro: float | None
     imu_time_s: float | None
     sensor_angle: float | None
+    lidar: CalibrationLidarStatus | None = None
 
 
 @dataclass
@@ -152,15 +154,27 @@ def fit_speed(points: list[tuple[float, float]]) -> float:
     return sum((t - mean_t) * (d - mean_d) for t, d in points) / denominator
 
 
-def fit_wall(points: list[tuple[float, float]]) -> tuple[float, float] | None:
+def analyze_wall(
+    points: list[tuple[float, float]],
+) -> tuple[tuple[float, float] | None, CalibrationLidarStatus]:
     """Fit forward distance against lateral position for a dominant flat wall.
 
     Median pair slopes isolate wall returns from rays passing an edge or hitting
     a small object. At least 80% of valid returns must support the wall within
     4 cm. Obstacle stopping uses the complete scan independently of this fit.
     """
+    diagnostic = CalibrationLidarStatus(forward_points=len(points))
+
+    def rejected(state: str, message: str):
+        return None, CalibrationLidarStatus.model_validate(
+            {**diagnostic.model_dump(), "state": state, "message": message}
+        )
+
     if len(points) < 7:
-        return None
+        return rejected(
+            "too_few_points",
+            "Too few returns in the front wall area (at least 7 needed). Face a broad wall and check that the sensor view is clear.",
+        )
     # Bound pairwise work for high angular resolution scans.
     sampled = points[:: max(1, math.ceil(len(points) / 64))]
     slopes = [
@@ -170,24 +184,46 @@ def fit_wall(points: list[tuple[float, float]]) -> tuple[float, float] | None:
         if abs(y2 - y1) >= 0.02
     ]
     if not slopes:
-        return None
+        return rejected(
+            "narrow_wall",
+            "The visible wall is too narrow. Face a broader section of wall.",
+        )
     slope = statistics.median(slopes)
     intercept = statistics.median(x - slope * y for y, x in points)
     inliers = [(y, x) for y, x in points if abs(x - intercept - slope * y) < 0.04]
     if len(inliers) < max(7, math.ceil(0.8 * len(points))):
-        return None
+        return rejected(
+            "uneven_wall",
+            "Front returns do not form one flat wall. Check the highlighted area for corners, doorways, furniture or other objects.",
+        )
     mean_y = statistics.mean(y for y, _ in inliers)
     mean_x = statistics.mean(x for _, x in inliers)
     spread = sum((y - mean_y) ** 2 for y, _ in inliers)
     if spread <= 0.001:
-        return None
+        return rejected(
+            "narrow_wall",
+            "The visible wall is too narrow. Face a broader section of wall.",
+        )
     slope = sum((y - mean_y) * (x - mean_x) for y, x in inliers) / spread
     intercept = mean_x - slope * mean_y
-    if abs(slope) >= math.tan(math.radians(8)) or any(
-        abs(x - intercept - slope * y) >= 0.04 for y, x in inliers
-    ):
-        return None
-    return slope, intercept
+    diagnostic.wall_angle_deg = math.degrees(math.atan(slope))
+    if abs(slope) >= math.tan(math.radians(8)):
+        return rejected(
+            "angled_wall",
+            f"The front wall is at {abs(diagnostic.wall_angle_deg):.1f}° to the robot (less than 8° required). Turn the robot to face it squarely, then straighten the wheels.",
+        )
+    if any(abs(x - intercept - slope * y) >= 0.04 for y, x in inliers):
+        return rejected(
+            "uneven_wall",
+            "The front wall readings vary by more than 4 cm. Face a flat section without objects in front of it.",
+        )
+    diagnostic.state = "ready"
+    diagnostic.message = "Front wall detected. The same front wall is used to measure forward and reverse movement."
+    return (slope, intercept), diagnostic
+
+
+def fit_wall(points: list[tuple[float, float]]) -> tuple[float, float] | None:
+    return analyze_wall(points)[0]
 
 
 class GuidedCalibrationService:
@@ -251,7 +287,17 @@ class GuidedCalibrationService:
         if steering and 0 <= now - steering.header.timestamp_monotonic_ns / 1e9 <= 0.25:
             angle = steering.sensor_angle_deg
         wall = None
-        if scan and 0 <= now - scan.header.timestamp_monotonic_ns / 1e9 <= 0.3:
+        lidar = CalibrationLidarStatus()
+        if not config.localization_sensors.lidar.enabled:
+            lidar = CalibrationLidarStatus(
+                state="disabled", message="Enable LiDAR in sensor connections."
+            )
+        elif scan and not 0 <= now - scan.header.timestamp_monotonic_ns / 1e9 <= 0.3:
+            lidar = CalibrationLidarStatus(
+                state="stale",
+                message="LiDAR scans stopped arriving. Check the sensor connection and wait for live readings.",
+            )
+        elif scan:
             transform = config.localization_sensors.lidar.transform
             points = []
             for i, distance in enumerate(scan.ranges_m):
@@ -269,10 +315,11 @@ class GuidedCalibrationService:
                     points.append(
                         (distance * math.sin(angle_rad), distance * math.cos(angle_rad))
                     )
-            fitted_wall = fit_wall(points)
+            fitted_wall, lidar = analyze_wall(points)
             if fitted_wall is not None:
                 slope, intercept = fitted_wall
                 wall = intercept + transform.x_m - slope * transform.y_m
+                lidar.wall_distance_m = wall
         return Observation(
             now,
             ticks,
@@ -290,6 +337,7 @@ class GuidedCalibrationService:
                 else None
             ),
             angle,
+            lidar,
         )
 
     def blockers(
@@ -344,7 +392,9 @@ class GuidedCalibrationService:
                 or observation.wall_m is None
             ):
                 errors.append(
-                    "Face a broad, flat wall with the wheels straight. Wait for a stable LiDAR distance."
+                    observation.lidar.message
+                    if observation.lidar
+                    else "Face a broad, flat wall with the wheels straight. Wait for a stable LiDAR distance."
                 )
             if config.localization_sensors.lidar.driver == "mock":
                 errors.append(
@@ -423,6 +473,7 @@ class GuidedCalibrationService:
             config_fingerprint=config_fingerprint(config),
             front_clearance_m=self.drive_clearance(config, True),
             rear_clearance_m=self.drive_clearance(config, False),
+            lidar=obs.lidar,
         )
 
     async def start(self, request: CalibrationStart) -> CalibrationStatus:

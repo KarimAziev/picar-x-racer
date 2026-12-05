@@ -31,6 +31,8 @@ export function useEncoderTelemetry() {
   const steeringReceivedAt = ref<number | null>(null);
   const imuReceivedAt = ref<number | null>(null);
   const encoderReceivedAt = ref<number | null>(null);
+  const lidarReceivedAt = ref<number | null>(null);
+  const safetyReceivedAt = ref<number | null>(null);
   const measuredSpeed = ref<number | null>(null);
   let previousEncoder: EncoderTelemetry | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -73,10 +75,57 @@ export function useEncoderTelemetry() {
     () => {
       steeringReceivedAt.value = null;
       imuReceivedAt.value = null;
+      safetyReceivedAt.value = null;
+      lidarReceivedAt.value = null;
       resetEncoder();
     },
     { flush: "sync" },
   );
+
+  watch(
+    () => telemetry.latest.safety,
+    (message) => {
+      if (message?.channel === "safety" && telemetry.connected) {
+        now.value = Date.now();
+        safetyReceivedAt.value = now.value;
+      }
+    },
+    { flush: "sync" },
+  );
+
+  watch(
+    () => telemetry.latest.lidar,
+    (message) => {
+      if (message?.channel === "lidar" && telemetry.connected) {
+        now.value = Date.now();
+        lidarReceivedAt.value = now.value;
+      }
+    },
+    { flush: "sync" },
+  );
+  const lidar = computed(() => {
+    const message = telemetry.latest.lidar;
+    return robot.data.localization_sensors.lidar.enabled &&
+      fresh(lidarReceivedAt.value) && message?.channel === "lidar"
+      ? message.payload : null;
+  });
+  const nearestLidarDistance = computed(() => {
+    const scan = lidar.value;
+    if (!scan) return null;
+    const ranges = scan.ranges_m.filter((value): value is number =>
+      value !== null && Number.isFinite(value) &&
+      value > scan.range_min_m && value < scan.range_max_m);
+    return ranges.length ? Math.min(...ranges) : null;
+  });
+
+  const safety = computed(() => {
+    const message = telemetry.latest.safety;
+    return robot.data.lidar_safety.enabled &&
+      fresh(safetyReceivedAt.value) &&
+      message?.channel === "safety"
+      ? message.payload
+      : null;
+  });
 
   watch(
     () => robot.data.localization_sensors.imu,
@@ -207,5 +256,8 @@ export function useEncoderTelemetry() {
     imuYawRateDegPerSecond,
     encoderSpeedKmh,
     encoderCalibrationRequired,
+    safety,
+    lidar,
+    nearestLidarDistance,
   };
 }

@@ -19,8 +19,9 @@
         </div>
       </div>
     </div>
+    <DrivingSpeedStatus class="col-span-2 row-start-2" />
     <div
-      class="runtime-status col-span-2 row-start-2 flex h-[44px] min-w-0 items-center gap-2 overflow-x-auto whitespace-nowrap text-xs tabular-nums"
+      class="runtime-status col-span-2 row-start-3 flex h-[44px] min-w-0 items-center gap-2 overflow-x-auto whitespace-nowrap text-xs tabular-nums"
       aria-label="Robot status"
     >
       <Tag :severity="modeSeverity" :value="modeLabel" />
@@ -129,6 +130,7 @@
 </template>
 
 <script setup lang="ts">
+import DrivingSpeedStatus from "@/features/controller/components/DrivingSpeedStatus.vue";
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { useAutonomyStore } from "@/features/autonomy";

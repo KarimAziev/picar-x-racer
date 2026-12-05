@@ -1,4 +1,5 @@
 <template>
+  <CalibrationReturn />
   <Dialog
     class="settings-popup w-[92vw] max-w-[640px] xl:max-w-[740px]"
     content-class="min-h-[35vh]"
@@ -36,6 +37,7 @@
 import { computed } from "vue";
 import { Dialog } from "primevue";
 import Settings from "@/features/settings/Settings.vue";
+import CalibrationReturn from "@/features/calibration/CalibrationReturn.vue";
 import { usePopupStore, useSettingsStore } from "@/features/settings/stores";
 import { saveableTabs } from "@/features/settings/config";
 

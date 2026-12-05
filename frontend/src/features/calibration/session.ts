@@ -27,6 +27,13 @@ export interface Trial {
   config_fingerprint?: string;
 }
 export interface CalibrationStatus {
+  lidar?: {
+    state: "disabled" | "no_scan" | "stale" | "too_few_points" | "narrow_wall" | "uneven_wall" | "angled_wall" | "ready";
+    message: string;
+    forward_points: number;
+    wall_angle_deg: number | null;
+    wall_distance_m: number | null;
+  } | null;
   active: boolean;
   session_id: string | null;
   kind: CalibrationKind;

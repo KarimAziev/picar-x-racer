@@ -574,3 +574,5 @@ describe("guided calibration workflow", () => {
     expect(post).toHaveBeenCalledWith("px/api/calibration/owned/cancel");
   });
 });
+
+vi.mock("@/features/settings/components/robot/LidarScanPreview.vue", () => ({ default: { render: () => null } }));

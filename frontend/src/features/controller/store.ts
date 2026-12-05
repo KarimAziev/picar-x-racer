@@ -52,6 +52,7 @@ export interface UpdatePayloadResponse {
   camTilt: number;
   maxSpeed: number;
   allowedSpeedLevels: number[];
+  estimatedSpeedMps?: number | null;
   distance: number;
   avoidObstacles: boolean;
   autoMeasureDistanceMode: boolean;
@@ -121,6 +122,7 @@ export type UpdateCombinedPayload = Partial<{
 
 export interface StoreState extends Gauges, Modes {
   allowedSpeedLevels: number[];
+  estimatedSpeedMps: number | null;
   model: ShallowRef<WebSocketModel> | null;
   motionHeartbeat: ReturnType<typeof setInterval> | null;
   requestedSpeed: number;
@@ -153,6 +155,7 @@ const modes: Modes = {
 const defaultState: StoreState = {
   ...defaultGauges,
   allowedSpeedLevels: [],
+  estimatedSpeedMps: null,
   ...modes,
   model: null,
   motionHeartbeat: null,
@@ -232,6 +235,7 @@ export const useControllerStore = defineStore("controller", {
             this.camPan = typedPayload.camPan;
             this.maxSpeed = typedPayload.maxSpeed;
             this.allowedSpeedLevels = typedPayload.allowedSpeedLevels ?? [];
+            this.estimatedSpeedMps = typedPayload.estimatedSpeedMps ?? null;
             this.avoidObstacles = typedPayload.avoidObstacles;
             this.ledBlinking = typedPayload.ledBlinking;
             this.motionControlEnabled = typedPayload.motionControlEnabled;

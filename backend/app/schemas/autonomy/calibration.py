@@ -71,6 +71,23 @@ class CalibrationApply(BaseModel):
         return self
 
 
+class CalibrationLidarStatus(BaseModel):
+    state: Literal[
+        "disabled",
+        "no_scan",
+        "stale",
+        "too_few_points",
+        "narrow_wall",
+        "uneven_wall",
+        "angled_wall",
+        "ready",
+    ] = "no_scan"
+    message: str = "Waiting for a LiDAR scan. Check the sensor connection."
+    forward_points: int = 0
+    wall_angle_deg: float | None = None
+    wall_distance_m: float | None = None
+
+
 class CalibrationStatus(BaseModel):
     active: bool = False
     max_power_percent: int = 20
@@ -88,3 +105,4 @@ class CalibrationStatus(BaseModel):
     config_fingerprint: str = ""
     front_clearance_m: float | None = None
     rear_clearance_m: float | None = None
+    lidar: CalibrationLidarStatus | None = None

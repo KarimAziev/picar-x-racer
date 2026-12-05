@@ -1,6 +1,12 @@
 <template>
   <InfoBlock>
     <InfoItem label="Speed:" :value="speed" />
+    <InfoItem
+      v-if="robot.data.localization_sensors.lidar.enabled"
+      label="Nearest LiDAR:"
+      :value="nearestLidarDistance === null ? '—' : `${nearestLidarDistance.toFixed(2)} m`"
+      title="Nearest LiDAR return in any direction, measured from the sensor"
+    />
     <InfoItem label="Camera Tilt:" :value="camTilt" />
     <InfoItem label="Camera Pan:" :value="camPan" />
     <InfoItem label="Servo Dir:" :value="servoAngle" />
@@ -83,7 +89,7 @@ import { isNull } from "@/util/guards";
 
 import { useEncoderTelemetry } from "@/features/controller/composables/useEncoderTelemetry";
 
-const { steering, imuYawRateDegPerSecond } = useEncoderTelemetry();
+const { steering, imuYawRateDegPerSecond, nearestLidarDistance } = useEncoderTelemetry();
 const store = useControllerStore();
 const robot = useRobotStore();
 const sensorStore = useAuxiliarySensorStore();

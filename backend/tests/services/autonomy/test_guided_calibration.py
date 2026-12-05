@@ -528,6 +528,50 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
                 )
             )
 
+    async def test_serialized_lidar_diagnostics_identify_wall_and_recovery(self):
+        ready = self.service.status("speed").model_dump(mode="json")
+        self.assertEqual(ready["lidar"]["state"], "ready")
+        self.assertGreaterEqual(ready["lidar"]["forward_points"], 7)
+        self.assertAlmostEqual(ready["lidar"]["wall_distance_m"], 3)
+        self.config.localization_sensors.lidar.transform.yaw_rad = 0.3
+        tilted = self.service.status("speed").model_dump(mode="json")
+        self.assertEqual(tilted["lidar"]["state"], "angled_wall")
+        self.assertAlmostEqual(
+            abs(tilted["lidar"]["wall_angle_deg"]), math.degrees(0.3)
+        )
+        self.assertIn(tilted["lidar"]["message"], tilted["blockers"])
+        self.assertIsNone(tilted["wall_distance_m"])
+        self.now += 0.4
+        stale = self.service.status("speed").model_dump(mode="json")
+        self.assertEqual(stale["lidar"]["state"], "stale")
+        self.assertIsNone(stale["front_clearance_m"])
+        self.assertIsNone(stale["lidar"]["wall_angle_deg"])
+        self.config.localization_sensors.lidar.enabled = False
+        disabled = self.service.status("speed").lidar
+        assert disabled is not None
+        self.assertEqual(disabled.state, "disabled")
+
+    async def test_close_rear_obstacle_is_distinct_from_wall_detection(self):
+        scan = self.bus.latest(LIDAR_SCAN)
+        assert scan is not None
+        ranges = list(scan.ranges_m)
+        for index in range(15):
+            ranges[index] = 0.45
+        self.bus.publish(
+            LIDAR_SCAN, scan.model_copy(update={"ranges_m": tuple(ranges)})
+        )
+        status = self.service.status("speed", stop_distance_m=0.65)
+        self.assertEqual(status.blockers, [])
+        self.assertAlmostEqual(status.rear_clearance_m or 0, 0.45)
+        self.assertAlmostEqual(status.wall_distance_m or 0, 3)
+        self.service._check_drive(
+            self.session("speed", direction="forward", stop_distance_m=0.65)
+        )
+        with self.assertRaisesRegex(CalibrationError, "stopping boundary"):
+            self.service._check_drive(
+                self.session("speed", direction="reverse", stop_distance_m=0.65)
+            )
+
     async def test_wall_fit_rejects_stale_or_tilted_plane(self):
         self.assertAlmostEqual(self.service.observation(self.config).wall_m or 0, 3)
         self.config.localization_sensors.lidar.transform.yaw_rad = 0.3
@@ -571,6 +615,12 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
                     LIDAR_SCAN, scan.model_copy(update={"ranges_m": ranges})
                 )
                 self.assertIsNone(self.service.observation(self.config).wall_m)
+                status = self.service.status("speed").model_dump(mode="json")
+                self.assertEqual(
+                    status["lidar"]["state"],
+                    "too_few_points" if sparse else "uneven_wall",
+                )
+                self.assertIn(status["lidar"]["message"], status["blockers"])
 
     async def test_wall_fit_keeps_close_obstacle_in_driving_stop_check(self):
         scan = self.bus.latest(LIDAR_SCAN)

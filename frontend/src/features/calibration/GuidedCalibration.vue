@@ -651,11 +651,13 @@ import {
   type Trial,
 } from "@/features/calibration/session";
 defineEmits<{ "open-section": [section: string] }>();
+import { useCalibrationStore } from "./store";
+const preparation = useCalibrationStore();
 const props = defineProps<{ suspended?: boolean }>();
 const store = useRobotStore();
 const phase = ref(0);
 const manualPowered = ref(false);
-const kind = ref<GuideKind | null>(null),
+const kind = computed({ get: () => preparation.guide, set: (value: GuideKind | null) => { preparation.guide = value; } }),
   status = ref<CalibrationStatus | null>(null);
 const guide = computed(() => guides.find((g) => g.kind === kind.value));
 const guideCards = computed(() =>

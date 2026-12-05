@@ -110,6 +110,38 @@ describe("controller encoder telemetry", () => {
     return readings;
   }
 
+  it("shows the nearest valid LiDAR return from all directions and expires it", async () => {
+    useRobotStore().data.localization_sensors.lidar.enabled = true;
+    vi.spyOn(useAuxiliarySensorStore(), "fetchReadings").mockResolvedValue(undefined);
+    const app = createApp({ render: () => h(TextInfo) });
+    const root = document.createElement("div");
+    app.mount(root);
+    apps.push(app);
+    const publish = (ranges: (number | null)[]) => {
+      useAutonomyStore().latest.lidar = { channel: "lidar", topic: "/scan", payload: {
+        header: header(1, 1), angle_min_rad: -Math.PI, angle_max_rad: Math.PI,
+        angle_increment_rad: Math.PI / 4, range_min_m: 0.05, range_max_m: 10,
+        ranges_m: ranges, intensities: null,
+      }};
+    };
+    publish([null, 0, 0.05, 10, Infinity, NaN, 1.35, 0.45]);
+    await nextTick();
+    expect(root.textContent).toContain("Nearest LiDAR:0.45 m");
+    vi.advanceTimersByTime(1100);
+    await nextTick();
+    expect(root.textContent).not.toContain("0.45 m");
+    publish([0.2]);
+    await nextTick();
+    expect(root.textContent).toContain("0.20 m");
+    connected.value = false;
+    connected.value = true;
+    await nextTick();
+    expect(root.textContent).not.toContain("0.20 m");
+    publish([null]);
+    await nextTick();
+    expect(root.textContent).not.toContain("Infinity");
+  });
+
   it("shows a fresh zero steering angle, hides stale data, and ignores cached samples", () => {
     steering();
     const view = mount();

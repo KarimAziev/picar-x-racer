@@ -4,6 +4,10 @@ import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AutomaticCalibration from "./AutomaticCalibration.vue";
 import { useRobotStore } from "@/features/settings/stores";
+import { useCalibrationStore } from "./store";
+import { usePopupStore } from "@/features/settings/stores";
+import { useControllerStore } from "@/features/controller/store";
+import CalibrationReturn from "./CalibrationReturn.vue";
 import type { CalibrationStatus, Trial } from "./session";
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@/api", () => ({ robotApi: { get, post } }));
@@ -126,6 +130,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("automatic calibration", () => {
+  it("separates saved powers from the checked powers selected for a new run", async () => {
+    store.data.motion_control.forward_speed_curve = [
+      { power_percent: 20, speed_mps: 0.04 },
+      { power_percent: 30, speed_mps: 0.11 },
+    ];
+    store.data.motion_control.reverse_speed_curve = [
+      { power_percent: 20, speed_mps: 0.03 },
+      { power_percent: 30, speed_mps: 0.12 },
+    ];
+    await flush();
+    const saved = root.querySelector('[aria-label="Saved speed calibration"]');
+    expect(saved?.textContent).toContain("Forward: 20%, 30%");
+    expect(saved?.textContent).not.toContain("50%");
+    expect(
+      root.querySelector<HTMLInputElement>('input[value="50"]')?.checked,
+    ).toBe(true);
+    expect(root.textContent).toContain(
+      "Checked powers will be measured when you press Start",
+    );
+  });
+
   it("opens saved calibration as a result without requesting more runs", async () => {
     app.unmount();
     store.data.motion_control.max_forward_speed_mps = 0.5;
@@ -289,4 +314,65 @@ describe("automatic calibration", () => {
     expect(starts).toHaveLength(1);
     expect(root.textContent).toContain("LiDAR readings stopped.");
   });
+});
+
+vi.mock("@/features/settings/components/robot/LidarScanPreview.vue", () => ({ default: { render: () => null } }));
+
+it("preserves preparation across reposition and returns stopped without restarting", async () => {
+  const popup = usePopupStore(pinia);
+  popup.isOpen = true;
+  const controller = useControllerStore(pinia);
+  const stop = vi.spyOn(controller, "stop").mockImplementation(() => {});
+  const input = root.querySelector<HTMLInputElement>('input[type="number"]')!;
+  input.value = "75";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  const ten = root.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  ten.click();
+  await flush();
+  button("Reposition robot").click();
+  await flush();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(popup.isOpen).toBe(false);
+  expect(useCalibrationStore(pinia).guide).toBe("speed");
+  app.unmount();
+  app = createApp({ render: () => h(CalibrationReturn) });
+  app.use(pinia).mount(root);
+  button("Stop & return").click();
+  await flush();
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(popup.isOpen).toBe(true);
+  expect(popup.robotSection).toBe("guided-calibration");
+  app.unmount();
+  app = createApp({ render: () => h(AutomaticCalibration, { kind: "speed" }) });
+  app.use(pinia).mount(root);
+  await flush();
+  expect(root.querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe("75");
+  expect(root.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
+  expect(starts).toHaveLength(0);
+  expect(button("Start automatic calibration").disabled).toBe(false);
+});
+
+it("explains a blocked rear direction independently of the front wall", async () => {
+  status.front_clearance_m = 1.35;
+  status.rear_clearance_m = 0.45;
+  status.lidar = {state: "angled_wall", message: "Turn the robot to face the wall squarely.", forward_points: 31, wall_angle_deg: 12, wall_distance_m: null};
+  status.blockers = [status.lidar.message];
+  await vi.advanceTimersByTimeAsync(1000);
+  await flush();
+  expect(root.textContent).toContain("Turn the robot to face the wall squarely.");
+  expect(root.textContent).toContain("45 cm from rear axle");
+  expect(root.textContent).toContain("no room to drive backward");
+  expect(button("Start automatic calibration").disabled).toBe(true);
+  expect(button("Reposition robot").disabled).toBe(false);
+  status.lidar.state = "ready";
+  status.lidar.message = "Front wall detected.";
+  status.blockers = [];
+  await vi.advanceTimersByTimeAsync(1000);
+  await flush();
+  expect(button("Start automatic calibration").disabled).toBe(false);
+  status.front_clearance_m = 0.5;
+  await vi.advanceTimersByTimeAsync(1000);
+  await flush();
+  expect(button("Start automatic calibration").disabled).toBe(true);
+  expect(root.textContent).toContain("Both directions are inside");
 });

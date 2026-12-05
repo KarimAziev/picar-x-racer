@@ -3,9 +3,9 @@
     <div v-if="saved" class="space-y-3" aria-live="polite">
       <h4 class="font-semibold">Calibration saved</h4>
       <p v-if="kind === 'speed'">
-        Calibrated powers: {{ savedPowers }}. Forward limit
-        {{ store.data.motion_control.max_forward_speed_mps?.toFixed(3) }} m/s;
-        reverse limit
+        Forward: {{ savedForwardPowers || "None" }}. Speed limit
+        {{ store.data.motion_control.max_forward_speed_mps?.toFixed(3) }} m/s.
+        Reverse: {{ savedReversePowers || "None" }}. Speed limit
         {{ store.data.motion_control.max_reverse_speed_mps?.toFixed(3) }} m/s.
       </p>
       <p v-else>
@@ -41,12 +41,27 @@
         LiDAR. Start runs the robot forward and backward automatically. Keep
         this window open. Stop is available throughout the sequence.
       </p>
+      <div
+        v-if="kind === 'speed'"
+        class="rounded-lg border border-slate-400/40 p-3 text-sm"
+        aria-label="Saved speed calibration"
+      >
+        <p class="font-semibold">Saved motor powers</p>
+        <p>Forward: {{ savedForwardPowers || "None" }}</p>
+        <p>Reverse: {{ savedReversePowers || "None" }}</p>
+      </div>
       <fieldset
         v-if="kind === 'speed'"
         :disabled="running || busy"
         class="space-y-2"
       >
-        <legend class="font-semibold">Motor powers to measure</legend>
+        <legend class="font-semibold">
+          Choose powers for the next calibration run
+        </legend>
+        <p class="text-sm">
+          Checked powers will be measured when you press Start. Save the results
+          with Accept measurements to use them for driving.
+        </p>
         <div class="flex flex-wrap gap-3">
           <label
             v-for="value in levelsAvailable"
@@ -87,16 +102,11 @@
       <p v-else class="text-sm">
         {{ plan.remaining }} successful measurements remaining.
       </p>
-      <p
-        v-if="
-          status?.front_clearance_m != null && status?.rear_clearance_m != null
-        "
-        class="text-sm"
-      >
-        LiDAR clearance from rear axle: front
-        {{ status.front_clearance_m.toFixed(2) }} m · rear
-        {{ status.rear_clearance_m.toFixed(2) }} m.
-      </p>
+      <CalibrationLidar :status="status" :stop-cm="stopCm" />
+      <button type="button" class="guide-secondary" :disabled="running || busy || !status || status.active" @click="reposition">
+        Reposition robot
+      </button>
+      <p class="text-sm">Reposition opens the driving controls. Return here with the same powers, stop boundary and accepted measurements.</p>
       <p v-if="skippedLevels.length" role="status" class="text-sm">
         {{ skippedLevels.join(", ") }}%: below measurable driving speed;
         excluded from the curve.
@@ -106,19 +116,20 @@
         measurements remain available while the robot application is running.
       </p>
       <ul
-        v-if="status?.blockers.length"
+        v-if="otherBlockers.length"
         class="list-inside list-disc text-amber-700 dark:text-amber-300"
       >
-        <li v-for="blocker in status.blockers" :key="blocker">{{ blocker }}</li>
+        <li v-for="blocker in otherBlockers" :key="blocker">{{ blocker }}</li>
       </ul>
       <button
-        v-if="status?.blockers.length"
+        v-if="needsSensorConnections"
         type="button"
         class="guide-secondary"
         @click="$emit('open-section', 'localization_sensors')"
       >
         Open sensor connections
       </button>
+      <p v-if="clearanceIssue" role="alert" class="text-amber-700 dark:text-amber-300">{{ clearanceIssue }}</p>
       <p v-if="!stoppingReady" role="alert">Complete Driving speed first.</p>
       <p v-if="error" role="alert" class="text-red-600 dark:text-red-300">
         {{ error }}
@@ -190,7 +201,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { robotApi } from "@/api";
-import { useRobotStore } from "@/features/settings/stores";
+import { useRobotStore, usePopupStore } from "@/features/settings/stores";
+import { useControllerStore } from "@/features/controller/store";
+import { useCalibrationStore } from "./store";
+import CalibrationLidar from "./CalibrationLidar.vue";
 import type { Data } from "@/features/settings/stores/robot";
 import {
   CalibrationLease,
@@ -209,26 +223,41 @@ const props = defineProps<{
 }>();
 defineEmits<{ "open-section": [section: string] }>();
 const store = useRobotStore();
-const saved = ref(guideProgress(store.data, props.kind).state === "complete");
-const savedPowers = computed(() =>
-  [
-    ...new Set(
-      [
-        ...store.data.motion_control.forward_speed_curve,
-        ...store.data.motion_control.reverse_speed_curve,
-      ].map((p) => p.power_percent),
-    ),
-  ]
-    .sort((a, b) => a - b)
-    .map((p) => `${p}%`)
+const preparation = useCalibrationStore();
+const popup = usePopupStore();
+const controller = useControllerStore();
+preparation.drafts[props.kind] ??= {
+  levels: [20, 30, 40, 50],
+  stopCm: Math.ceil(Math.max(0.6, store.data.lidar_safety.stop_distance_m ?? 0) * 100),
+  measuring: false,
+};
+const draft = preparation.drafts[props.kind]!;
+const saved = computed({
+  get: () => !draft.measuring && guideProgress(store.data, props.kind).state === "complete",
+  set: (value: boolean) => { draft.measuring = !value; },
+});
+function reposition() {
+  if (running.value || busy.value || !status.value || status.value.active) return;
+  controller.stop();
+  draft.measuring = true;
+  preparation.guide = props.kind;
+  preparation.repositioning = true;
+  popup.isOpen = false;
+}
+const savedForwardPowers = computed(() =>
+  store.data.motion_control.forward_speed_curve
+    .map((p) => `${p.power_percent}%`)
+    .join(", "),
+);
+const savedReversePowers = computed(() =>
+  store.data.motion_control.reverse_speed_curve
+    .map((p) => `${p.power_percent}%`)
     .join(", "),
 );
 const skippedLevels = ref<number[]>([]);
 const status = ref<CalibrationStatus | null>(null);
-const levels = ref([20, 30, 40, 50]);
-const stopCm = ref(
-  Math.ceil(Math.max(0.6, store.data.lidar_safety.stop_distance_m ?? 0) * 100),
-);
+const levels = computed({ get: () => draft.levels, set: (value: number[]) => { draft.levels = value; } });
+const stopCm = computed({ get: () => draft.stopCm, set: (value: number) => { draft.stopCm = value; } });
 const running = ref(false),
   busy = ref(false),
   error = ref(""),
@@ -275,11 +304,26 @@ const stoppingReady = computed(
     props.kind !== "stopping" ||
     stoppingPlan([], store.data.motion_control).configured,
 );
+const otherBlockers = computed(() => (status.value?.blockers ?? []).filter(
+  (blocker) => blocker !== status.value?.lidar?.message,
+));
+const needsSensorConnections = computed(() => otherBlockers.value.length > 0 ||
+  ["disabled", "no_scan", "stale"].includes(status.value?.lidar?.state ?? ""));
+const clearanceIssue = computed(() => {
+  const current = status.value;
+  if (!current?.lidar) return "";
+  if (current.front_clearance_m == null || current.rear_clearance_m == null)
+    return "LiDAR needs at least five returns in each driving sector. Check the front and rear areas in the scan before starting.";
+  if (Math.max(current.front_clearance_m, current.rear_clearance_m) <= stopCm.value / 100)
+    return "Both directions are inside the stop boundary. Reposition the robot in a longer clear space.";
+  return "";
+});
 const canStart = computed(
   () =>
     status.value &&
     !status.value.active &&
     !status.value.blockers.length &&
+    !clearanceIssue.value &&
     stoppingReady.value &&
     (props.kind !== "speed" ||
       (levels.value.filter((v) => v <= limit.value).length >= 2 &&
@@ -305,6 +349,7 @@ async function poll() {
     );
     if (mounted && !id && !running.value) status.value = result;
   } catch (e) {
+    status.value = null;
     error.value = calibrationError(e);
   }
 }

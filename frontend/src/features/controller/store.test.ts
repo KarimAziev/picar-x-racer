@@ -49,6 +49,36 @@ describe("controller motion heartbeat", () => {
     vi.useRealTimers();
   });
 
+  it("takes estimated speed only from authoritative updates and clears missing estimates", () => {
+    const store = useControllerStore();
+    store.initializeWebSocket();
+    websocket.handleMessage?.({
+      type: "update",
+      payload: {
+        ...store.$state,
+        speed: 30,
+        direction: -1,
+        estimatedSpeedMps: -0.12,
+      },
+    });
+    expect(store.estimatedSpeedMps).toBe(-0.12);
+    store.move(50, 1);
+    expect(store.estimatedSpeedMps).toBe(-0.12);
+    websocket.handleMessage?.({
+      type: "update",
+      payload: {
+        ...store.$state,
+        speed: 0,
+        direction: 0,
+        estimatedSpeedMps: 0,
+      },
+    });
+    expect(store.estimatedSpeedMps).toBe(0);
+    const { estimatedSpeedMps: _estimate, ...payload } = store.$state;
+    websocket.handleMessage?.({ type: "update", payload });
+    expect(store.estimatedSpeedMps).toBeNull();
+  });
+
   it("waits for backend power levels before enabling limit changes", () => {
     const store = useControllerStore();
     store.initializeWebSocket();

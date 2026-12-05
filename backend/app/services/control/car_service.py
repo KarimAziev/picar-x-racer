@@ -215,6 +215,53 @@ class CarService:
     def manual_speed_limit(self) -> int:
         return self._allowed_speed(self.max_speed or 0)
 
+    def estimated_drive_speed(self, direction: int, power: float) -> float | None:
+        """Estimate signed speed from applied power and the active calibration."""
+        if direction == 0 or power == 0:
+            return 0.0
+        motion = self.motion_control_service
+        if motion:
+            calibration = motion.actuation_calibration
+            curve = (
+                calibration.forward_speed_curve
+                if direction > 0
+                else calibration.reverse_speed_curve
+            )
+            maximum = (
+                calibration.max_forward_speed_mps
+                if direction > 0
+                else calibration.max_reverse_speed_mps
+            )
+            command_max = (
+                calibration.max_forward_command
+                if direction > 0
+                else calibration.max_reverse_command
+            )
+        else:
+            config = self.config.motion_control
+            points = (
+                config.forward_speed_curve
+                if direction > 0
+                else config.reverse_speed_curve
+            )
+            curve = tuple((point.power_percent, point.speed_mps) for point in points)
+            maximum = (
+                config.max_forward_speed_mps
+                if direction > 0
+                else config.max_reverse_speed_mps
+            )
+            command_max = min(
+                (motor.max_speed for motor in self.config.motors if motor.enabled),
+                default=100,
+            )
+            if not curve or maximum is None:
+                return None
+        if curve and not curve[0][0] <= power <= curve[-1][0]:
+            return None
+        return direction * LinearActuatorTranslator.speed_for_power(
+            int(power), maximum, command_max, curve
+        )
+
     def start_state_broadcast(self) -> None:
         """Publish applied state independently of the command's entry point."""
         task = getattr(self, "_state_broadcast_task", None)
@@ -288,6 +335,7 @@ class CarService:
             "camTilt": hardware_state["cam_tilt_angle"],
             "maxSpeed": self.manual_speed_limit,
             "allowedSpeedLevels": self.allowed_speed_levels,
+            "estimatedSpeedMps": self.estimated_drive_speed(direction, speed),
             "avoidObstacles": self.avoid_obstacles_mode,
             "distance": self.distance_service.distance,
             "autoMeasureDistanceMode": self.auto_measure_distance_mode,
