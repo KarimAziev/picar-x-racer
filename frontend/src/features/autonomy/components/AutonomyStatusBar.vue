@@ -24,46 +24,67 @@
       class="runtime-status col-span-2 row-start-3 flex h-[44px] min-w-0 items-center gap-2 overflow-x-auto whitespace-nowrap text-xs tabular-nums"
       aria-label="Robot status"
     >
-      <Tag :severity="modeSeverity" :value="modeLabel" />
       <Tag
+        class="status-mode"
+        :severity="modeSeverity"
+        :value="modeLabel"
+        :title="modeLabel"
+      />
+      <Tag
+        class="status-control"
         :severity="controlConnected ? 'success' : 'secondary'"
         :value="controlConnected ? 'Control connected' : 'Control offline'"
       />
       <Tag
+        class="status-telemetry"
         :severity="telemetry.connected ? 'success' : 'secondary'"
         :value="
           telemetry.connected ? 'Telemetry connected' : 'Telemetry offline'
         "
       />
-      <Tag :severity="sensorSeverity" :value="sensorLabel" />
       <Tag
-        v-if="telemetry.simulation"
+        class="status-sensors"
+        :severity="sensorSeverity"
+        :value="sensorLabel"
+        :title="sensorLabel"
+      />
+      <Tag
+        class="status-simulation"
         :severity="simulationSeverity"
-        :value="simulationLabel"
+        :value="telemetry.simulation ? simulationLabel : 'Simulation: —'"
+        :title="telemetry.simulation ? simulationLabel : 'Simulation: —'"
       />
       <Tag
-        v-if="telemetry.mappingSession"
+        class="status-map"
         :severity="mappingSeverity"
-        :value="`Map: ${telemetry.mappingSession.state}`"
+        :value="`Map: ${telemetry.mappingSession?.state ?? '—'}`"
+        :title="`Map: ${telemetry.mappingSession?.state ?? '—'}`"
       />
-      <Tag severity="info" :value="commandLabel" :title="commandLabel" />
       <Tag
-        v-if="poseLabel"
+        class="status-command"
+        severity="info"
+        :value="commandLabel"
+        :title="commandLabel"
+      />
+      <Tag
+        class="status-pose"
         severity="secondary"
-        :value="poseLabel"
-        :title="poseLabel"
+        :value="poseLabel ?? 'Pose: —'"
+        :title="poseLabel ?? 'Pose: —'"
       />
       <Tag
-        v-if="motionReason"
+        class="status-safety"
+        :severity="
+          !safetyLabel ? 'secondary' : safetyBlocked ? 'danger' : 'success'
+        "
+        :value="safetyLabel ?? 'Safety: —'"
+        :title="safetyLabel ?? 'Safety: —'"
+      />
+      <Tag
+        class="status-reason"
         :severity="commandActive ? 'warning' : 'secondary'"
-        :value="`Reason: ${motionReason}`"
-        :title="motionReason"
-      />
-      <Tag
-        v-if="safetyLabel"
-        :severity="safetyBlocked ? 'danger' : 'success'"
-        :value="safetyLabel"
-        :title="safetyLabel"
+        :value="`Reason: ${motionReason || '—'}`"
+        :title="motionReason || 'Reason: —'"
       />
     </div>
 
@@ -282,11 +303,46 @@ const disarm = () => {
 
 <style scoped>
 .runtime-status :deep(.p-tag) {
-  flex: 0 0 auto;
-  max-width: min(100%, 48ch);
+  flex: 0 0 var(--status-width);
+  width: var(--status-width);
+  max-width: 100%;
+  min-width: 0;
+  height: 32px;
+  justify-content: flex-start;
   font-size: 12px;
 }
+.status-mode {
+  --status-width: 140px;
+}
+.status-control {
+  --status-width: 132px;
+}
+.status-telemetry {
+  --status-width: 152px;
+}
+.status-sensors {
+  --status-width: 128px;
+}
+.status-simulation {
+  --status-width: 172px;
+}
+.status-map {
+  --status-width: 112px;
+}
+.status-command {
+  --status-width: 280px;
+}
+.status-pose {
+  --status-width: 280px;
+}
+.status-safety {
+  --status-width: 360px;
+}
+.status-reason {
+  --status-width: 360px;
+}
 .runtime-status :deep(.p-tag-label) {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
