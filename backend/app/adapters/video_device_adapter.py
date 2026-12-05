@@ -1,3 +1,4 @@
+import math
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
 
 from app.adapters.avfoundation_capture_adapter import AVFoundationCaptureAdapter
@@ -254,8 +255,17 @@ class VideoDeviceAdapter:
                     and (settings.height - item.min_height) % max(1, item.height_step)
                     == 0
                 )
-                fps_matches = (
-                    settings.fps is None or item.min_fps <= settings.fps <= item.max_fps
+                fps_matches = settings.fps is None or (
+                    item.min_fps <= settings.fps <= item.max_fps
+                    and (
+                        not item.fps_step
+                        or math.isclose(
+                            (settings.fps - item.min_fps) / item.fps_step,
+                            round((settings.fps - item.min_fps) / item.fps_step),
+                            rel_tol=0,
+                            abs_tol=1e-6,
+                        )
+                    )
                 )
             else:
                 dimensions_match = (item.width, item.height) == (

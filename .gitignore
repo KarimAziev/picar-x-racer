@@ -167,4 +167,5 @@ cython_debug/
 
 /runs/
 output/
+.playwright-mcp/
 /.agent-shell/

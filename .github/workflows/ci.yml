@@ -72,6 +72,9 @@ jobs:
         run: |
           . .venv/bin/activate && black --check .
 
+      - name: Test product review tooling
+        run: python -m unittest discover -s ../scripts/review -p 'test_*.py'
+
       - name: Run tests with coverage
         run: |
              source .venv/bin/activate

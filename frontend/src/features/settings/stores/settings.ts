@@ -32,6 +32,7 @@ import { appApi } from "@/api";
 import type { PhotoSettings } from "@/features/settings/photo";
 
 export interface State {
+  photoSettingsError: string | null;
   savingPhotoSettings: boolean;
   loading?: boolean;
   loaded?: boolean;
@@ -46,6 +47,7 @@ export interface State {
 }
 
 export const defaultState: State = {
+  photoSettingsError: null,
   savingPhotoSettings: false,
   data: {
     robot_model: {
@@ -140,11 +142,13 @@ export const useStore = defineStore("settings", {
   actions: {
     async savePhotoSettings(photo: PhotoSettings) {
       this.savingPhotoSettings = true;
+      this.photoSettingsError = null;
       try {
         const settings = await appApi.post<Settings>("/api/settings", { photo });
         this.data.photo = settings.photo;
         return true;
       } catch (error) {
+        this.photoSettingsError = retrieveError(error).text;
         useMessagerStore().handleError(error, "Error saving photo presets");
         return false;
       } finally {

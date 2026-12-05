@@ -39,7 +39,7 @@
         text
         severity="danger"
         :disabled="busy"
-        @click="deletePreset"
+        @click="deletePreset()"
       />
     </div>
 
@@ -65,62 +65,26 @@
         :disabled="busy"
         @update:modelValue="selectCamera"
       />
-      <label for="photo-mode">Available camera modes</label>
-      <Select
-        class="w-full! max-w-none!"
-        fluid
-        inputId="photo-mode"
-        :options="modeOptions"
-        optionLabel="label"
-        optionValue="value"
-        placeholder="Choose a mode"
+      <PhotoCameraMode
+        :key="editorRevision"
+        v-model="draft.camera"
+        :devices="cameraStore.devices"
         :disabled="busy"
-        @update:modelValue="selectMode"
       />
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div class="flex flex-col gap-1 min-w-0">
-          <label for="photo-width">Width</label>
-          <InputNumber
-            class="w-full! max-w-none!"
-            inputClass="w-full! max-w-none!"
-            inputId="photo-width"
-            v-model="draft.camera.width"
-            :min="1"
-            :max="16384"
-            :useGrouping="false"
-            fluid
-            :disabled="busy"
-          />
-        </div>
-        <div class="flex flex-col gap-1 min-w-0">
-          <label for="photo-height">Height</label>
-          <InputNumber
-            class="w-full! max-w-none!"
-            inputClass="w-full! max-w-none!"
-            inputId="photo-height"
-            v-model="draft.camera.height"
-            :min="1"
-            :max="16384"
-            :useGrouping="false"
-            fluid
-            :disabled="busy"
-          />
-        </div>
-        <div class="flex flex-col gap-1 min-w-0">
-          <label for="photo-fps">Capture FPS (optional)</label>
-          <InputNumber
-            class="w-full! max-w-none!"
-            inputClass="w-full! max-w-none!"
-            inputId="photo-fps"
-            v-model="draft.camera.fps"
-            :min="0.1"
-            :max="240"
-            :maxFractionDigits="3"
-            fluid
-            :disabled="busy"
-          />
-        </div>
-      </div>
+      <Button
+        label="Refresh cameras"
+        text
+        :loading="cameraStore.loading"
+        :disabled="busy"
+        @click="cameraStore.fetchDevices()"
+      />
+      <p
+        v-if="cameraStore.devicesError"
+        role="alert"
+        class="text-sm text-red-500"
+      >
+        {{ cameraStore.devicesError }}
+      </p>
       <CameraControls
         id="photo-controls"
         v-model="draft.camera.controls"
@@ -195,7 +159,7 @@
           />
         </div>
       </div>
-      <label class="flex items-center gap-2">
+      <label v-if="gstreamerAvailable" class="flex items-center gap-2">
         <Checkbox
           v-model="draft.camera.use_gstreamer"
           binary
@@ -204,9 +168,8 @@
         Use GStreamer (V4L2 cameras)
       </label>
       <p class="text-sm text-muted-color">
-        Choose a supported camera mode, or enter dimensions within the camera's
-        supported range. Settling time allows automatic exposure and focus to
-        adjust before capture.
+        Settling time allows automatic exposure and focus to adjust before
+        capture.
       </p>
       <div class="flex flex-wrap gap-2">
         <Button
@@ -216,8 +179,23 @@
           @click="savePreset"
         />
         <Button label="Cancel" text :disabled="busy" @click="draft = null" />
+        <Button
+          v-if="photo.presets.some((preset) => preset.id === draft?.id)"
+          label="Delete preset"
+          text
+          severity="danger"
+          :disabled="busy"
+          @click="deletePreset(draft.id)"
+        />
       </div>
     </div>
+    <p
+      v-if="settingsStore.photoSettingsError"
+      role="alert"
+      class="text-sm text-red-500"
+    >
+      {{ settingsStore.photoSettingsError }}
+    </p>
   </div>
 </template>
 
@@ -228,10 +206,17 @@ import {
   useSettingsStore,
   useStreamStore,
 } from "@/features/settings/stores";
-import type { Device } from "@/features/settings/interface";
 import type { PhotoPreset } from "@/features/settings/photo";
-import { isStepwiseDevice } from "@/features/settings/components/camera/util";
-import { cloneDeep } from "@/util/obj";
+import {
+  extractDeviceAPI,
+  isGstreamerCapableApi,
+} from "@/features/settings/components/camera/util";
+import {
+  photoCameraSettings,
+  supportsPhotoMode,
+} from "@/features/settings/photo";
+import PhotoCameraMode from "@/features/settings/components/camera/PhotoCameraMode.vue";
+import { cloneDeep, isObjectEquals } from "@/util/obj";
 import { isNumber } from "@/util/guards";
 import CameraControls from "@/features/settings/components/camera/CameraControls.vue";
 import { validCameraControls } from "@/features/settings/camera-controls";
@@ -240,11 +225,15 @@ const cameraStore = useCameraStore();
 const settingsStore = useSettingsStore();
 const streamStore = useStreamStore();
 const draft = ref<PhotoPreset | null>(null);
+const editorRevision = ref(0);
 const photo = computed(
   () => settingsStore.data.photo ?? { presets: [], selected_preset_id: null },
 );
 const busy = computed(
-  () => cameraStore.capturing || settingsStore.savingPhotoSettings,
+  () =>
+    cameraStore.capturing ||
+    cameraStore.loading ||
+    settingsStore.savingPhotoSettings,
 );
 const selectedPreset = computed(() =>
   photo.value.presets.find(
@@ -270,33 +259,49 @@ const cameraOptions = computed(() =>
     ).values(),
   ),
 );
-const modeOptions = computed(() =>
-  cameraStore.devices
-    .filter((device) => device.device === draft.value?.camera.device)
-    .map((device) => ({
-      label: isStepwiseDevice(device)
-        ? `${device.pixel_format || "Auto"}: ${device.min_width}–${device.max_width} × ${device.min_height}–${device.max_height}`
-        : `${device.width} × ${device.height}, ${device.fps || "auto"} FPS, ${device.pixel_format || "auto"}`,
-      value: device,
-    })),
+const gstreamerAvailable = computed(() =>
+  isGstreamerCapableApi(extractDeviceAPI(draft.value?.camera.device) || "v4l2"),
 );
 const formats = [
   { label: "JPEG", value: ".jpg" },
   { label: "PNG", value: ".png" },
 ];
+const supportedCamera = computed(() => {
+  const item = draft.value;
+  return (
+    !!item &&
+    cameraStore.devices.some((mode) => supportsPhotoMode(item.camera, mode)) &&
+    validCameraControls(
+      item.camera.controls ?? {},
+      cameraStore.controlCapabilities[item.camera.device],
+      item.camera.fps,
+    )
+  );
+});
+const preservedOfflineCamera = computed(() => {
+  const item = draft.value;
+  return (
+    !!item &&
+    !cameraStore.devices.some((mode) => mode.device === item.camera.device) &&
+    photo.value.presets.some(
+      (saved) =>
+        saved.id === item.id && isObjectEquals(saved.camera, item.camera),
+    )
+  );
+});
 const validDraft = computed(() => {
   const item = draft.value;
   return (
     !!item &&
     !!item.name.trim() &&
     !!item.camera.device &&
+    (supportedCamera.value || preservedOfflineCamera.value) &&
     isNumber(item.camera.width) &&
     item.camera.width > 0 &&
     isNumber(item.camera.height) &&
     item.camera.height > 0 &&
     isNumber(item.quality) &&
-    isNumber(item.settle_seconds) &&
-    validCameraControls(item.camera.controls ?? {}, cameraStore.controlCapabilities[item.camera.device], item.camera.fps)
+    isNumber(item.settle_seconds)
   );
 });
 
@@ -306,20 +311,43 @@ const selectPreset = async (id: string | null) => {
       ...photo.value,
       selected_preset_id: id,
     })
-  )
+  ) {
     draft.value = null;
+  } else {
+    const preset = photo.value.presets.find((item) => item.id === id);
+    if (preset) {
+      editorRevision.value += 1;
+      draft.value = cloneDeep(preset);
+    }
+  }
 };
 const newPreset = () => {
+  editorRevision.value += 1;
+  settingsStore.photoSettingsError = null;
   const camera = cameraStore.data;
+  const device = camera.device || cameraOptions.value[0]?.value || "";
+  const mode =
+    cameraStore.devices.find((mode) => supportsPhotoMode(camera, mode)) ??
+    cameraStore.devices.find((mode) => mode.device === device);
+  const initialCamera =
+    mode &&
+    supportsPhotoMode(camera, mode) &&
+    camera.device &&
+    isNumber(camera.width) &&
+    isNumber(camera.height)
+      ? {
+          ...camera,
+          device: camera.device,
+          width: camera.width,
+          height: camera.height,
+        }
+      : mode
+        ? photoCameraSettings(mode)
+        : { device, width: 0, height: 0 };
   draft.value = {
     id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    name: "High resolution photo",
-    camera: {
-      ...camera,
-      device: camera.device || cameraOptions.value[0]?.value || "",
-      width: camera.width || 1920,
-      height: camera.height || 1080,
-    },
+    name: "Photo preset",
+    camera: initialCamera,
     format: ".jpg",
     quality: 95,
     rotation: streamStore.data.rotation || 0,
@@ -328,30 +356,14 @@ const newPreset = () => {
   };
 };
 const editPreset = () => {
+  editorRevision.value += 1;
+  settingsStore.photoSettingsError = null;
   if (selectedPreset.value) draft.value = cloneDeep(selectedPreset.value);
 };
 const selectCamera = (device: string) => {
   if (!draft.value) return;
-  draft.value.camera = {
-    device,
-    width: 1920,
-    height: 1080,
-    fps: null,
-    use_gstreamer: false,
-  };
-};
-const selectMode = (device: Device) => {
-  if (!draft.value) return;
-  draft.value.camera = {
-    device: device.device,
-    controls: draft.value.camera.controls,
-    width: isStepwiseDevice(device) ? device.max_width : device.width,
-    height: isStepwiseDevice(device) ? device.max_height : device.height,
-    fps: isStepwiseDevice(device) ? null : device.fps,
-    pixel_format: device.pixel_format,
-    media_type: device.media_type,
-    use_gstreamer: draft.value.camera.use_gstreamer,
-  };
+  const mode = cameraStore.devices.find((mode) => mode.device === device);
+  if (mode) draft.value.camera = photoCameraSettings(mode);
 };
 const savePreset = async () => {
   if (!draft.value || !validDraft.value) return;
@@ -363,17 +375,23 @@ const savePreset = async () => {
   if (
     await settingsStore.savePhotoSettings({
       presets,
-      selected_preset_id: preset.id,
+      selected_preset_id: cameraStore.devices.some((mode) =>
+        supportsPhotoMode(preset.camera, mode),
+      )
+        ? preset.id
+        : photo.value.selected_preset_id,
     })
   )
     draft.value = null;
 };
-const deletePreset = async () => {
-  const id = photo.value.selected_preset_id;
+const deletePreset = async (id = photo.value.selected_preset_id) => {
   if (
     await settingsStore.savePhotoSettings({
       presets: photo.value.presets.filter((item) => item.id !== id),
-      selected_preset_id: null,
+      selected_preset_id:
+        photo.value.selected_preset_id === id
+          ? null
+          : photo.value.selected_preset_id,
     })
   )
     draft.value = null;

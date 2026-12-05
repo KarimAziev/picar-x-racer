@@ -6,10 +6,13 @@ import asyncio
 from typing import TYPE_CHECKING, Annotated
 
 from app.api import deps
+from app.adapters.video_device_adapter import VideoDeviceAdapter
+from app.exceptions.camera import CameraDeviceError, CameraNotFoundError
 from app.core.logger import Logger
+from app.schemas.photo import PhotoSettings
 from app.schemas.settings import RobotModelSettings, Settings, SettingsUpdateRequest
 from app.util.doc_util import build_response_description
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 if TYPE_CHECKING:
     from app.services.connection_service import ConnectionService
@@ -55,6 +58,9 @@ async def update_settings(
     robot_communication_service: Annotated[
         "RobotCommunicationService", Depends(deps.get_robot_communication_service)
     ],
+    video_device_adapter: Annotated[
+        VideoDeviceAdapter, Depends(deps.get_video_device_adapter)
+    ],
 ):
     """
     Update the application settings. Also refresh the settings in the robot app.
@@ -62,6 +68,27 @@ async def update_settings(
     connection_manager: "ConnectionService" = request.app.state.app_manager
 
     data = new_settings.model_dump(exclude_unset=True)
+
+    if "photo" in data:
+        if new_settings.photo is None:
+            raise HTTPException(422, "Photo settings must be an object.")
+        current = await asyncio.to_thread(file_service.load_settings)
+        previous = PhotoSettings.model_validate(current.get("photo") or {})
+        saved_presets = {preset.id: preset for preset in previous.presets}
+        for preset in new_settings.photo.presets:
+            saved = saved_presets.get(preset.id)
+            activating = (
+                new_settings.photo.selected_preset_id == preset.id
+                and previous.selected_preset_id != preset.id
+            )
+            if saved is None or saved.camera != preset.camera or activating:
+                try:
+                    await asyncio.to_thread(
+                        video_device_adapter.validate_photo_settings, preset.camera
+                    )
+                except (CameraDeviceError, CameraNotFoundError) as error:
+                    raise HTTPException(422, f"{preset.name}: {error}") from error
+        data["photo"] = new_settings.photo.model_dump(mode="json")
 
     if "robot_model" in data:
         current = await asyncio.to_thread(file_service.load_settings)

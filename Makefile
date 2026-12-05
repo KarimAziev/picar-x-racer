@@ -18,7 +18,7 @@ UPDATE_MAKE := $(MAKE)
 # Default target
 all: build-all
 
-check: check-backend check-frontend
+check: review-tools-check check-backend check-frontend
 
 check-backend: type-check-backend format-check-backend test-backend
 
@@ -166,3 +166,7 @@ help:
 		'LOG_LEVEL=<level>' 'Backend log level, such as DEBUG or WARNING.' \
 		'SERVICE_NAME=<unit>' 'Service for make update (default: picar_x_racer.service).' \
 		'SERVICE_SCOPE=<scope>' 'auto detects system then user services; system/user selects a scope; none runs foreground.'
+
+.PHONY: review-tools-check
+review-tools-check:
+	python3 -m unittest discover -s scripts/review -p 'test_*.py'

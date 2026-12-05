@@ -8,6 +8,16 @@ Read the surrounding implementation before editing. This project already has use
 
 The worktree may contain local or staged user changes. Do not reset, checkout, or overwrite unrelated files. If a file is already dirty, inspect the diff first and patch around the existing edits. Mention unrelated dirty files in the handoff when relevant.
 
+## Product Review
+Before implementing a user-facing change, read the comparable existing workflow
+and `docs/product-review.md`. Validate the complete task, actual device
+capabilities, serialized boundaries, and runtime outcome. Follow
+`.agents/skills/product-review/SKILL.md` before declaring changed behavior complete.
+Use a separate reviewing agent when available; if it is unavailable, explicitly
+report the missing independent review. Preserve the original task base through
+commits and compaction. Keep whole-product audit coverage in `docs/product-audit.md`.
+A passing review applies only to the source fingerprint it examined.
+
 ## Build, Test, and Development Commands
 - `make all`: install frontend dependencies, build the UI, and provision the backend virtual environment.
 - `make dev`: start the main API, control server, and Vite dev server with reload support.
