@@ -180,7 +180,7 @@ svg {
   inset: 17%;
   border-radius: 50%;
   overflow: hidden;
-  background: rgb(2 6 23 / 86%);
+  background: rgb(2 6 23 / 30%);
 }
 .plain-value {
   position: absolute;

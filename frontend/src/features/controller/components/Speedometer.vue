@@ -134,7 +134,7 @@ const safetyLegend = computed(() => {
   padding: 6px;
   border: 1px solid rgb(100 116 139 / 35%);
   border-radius: 16px;
-  background: rgb(2 6 23 / 78%);
+  background: rgb(2 6 23 / 60%);
 }
 .instrument-readings {
   padding: 0 8px 4px;
