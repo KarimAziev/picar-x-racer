@@ -18,8 +18,9 @@ export const generalSwitchSettings: {
       "Toggle the display of text information (e.g., camera tilt, camera pan, servo direction, etc.) on or off.",
   },
   speedometer_view: {
-    label: "Speedometer",
-    description: "Toggle the speedometer display on or off.",
+    label: "Speedometer & LiDAR",
+    description:
+      "Show motor power and measured speed, with a LiDAR scan when the sensor is enabled.",
   },
   robot_3d_view: {
     label: "3D View of the Car",

@@ -1,46 +1,70 @@
 <template>
   <div
     class="speedometer"
-    ref="speedometerRef"
     :class="class"
-    :style="styleObj"
+    :style="{ width: `${size || 300}px` }"
+    aria-label="Applied motor power gauge"
   >
-    <div class="gauge">
-      <div class="progress"></div>
-      <div class="gauge-center" :style="gaugeCenterStyle"></div>
-      <div class="needle" ref="needleRef"></div>
+    <div class="dial">
+      <svg viewBox="0 0 300 300" aria-hidden="true">
+        <path :d="arcPath" class="arc-track" />
+        <path
+          :d="arcPath"
+          class="arc-allowed"
+          pathLength="100"
+          :stroke-dasharray="`${allowedPercent} 100`"
+        />
+        <path
+          v-if="value !== null"
+          :d="arcPath"
+          class="arc-value"
+          pathLength="100"
+          :stroke-dasharray="`${valuePercent} 100`"
+        />
+        <g
+          v-for="label in outerLabels"
+          :key="label.value"
+          :class="{ disabled: label.disabled }"
+        >
+          <line
+            :x1="label.tickStart.x"
+            :y1="label.tickStart.y"
+            :x2="label.tickEnd.x"
+            :y2="label.tickEnd.y"
+            class="tick"
+          />
+          <text :x="label.position.x" :y="label.position.y" class="tick-label">
+            {{ label.value }}
+          </text>
+        </g>
+        <circle
+          v-if="value !== null"
+          :cx="indicator.x"
+          :cy="indicator.y"
+          r="4"
+          class="indicator"
+        />
+      </svg>
+      <div v-if="$slots.center" class="dial-center"><slot name="center" /></div>
+      <div v-else class="plain-value">
+        {{ displayValue }}<small v-if="value !== null">%</small>
+      </div>
+      <div class="power-reading">
+        <span>Motor power</span
+        ><strong v-if="$slots.center"
+          >{{ displayValue
+          }}<template v-if="value !== null">%</template></strong
+        >
+      </div>
     </div>
-    <div class="labels">
-      <span class="center-label" ref="centerLabelRef">
-        {{ adjustedValue }}
-      </span>
-      <template v-if="$slots.extra">
-        <span class="extra-info">
-          <slot name="extra" />
-        </span>
-      </template>
-    </div>
-    <div class="outer-labels">
-      <span
-        v-for="label in outerLabels"
-        :key="label.value"
-        :style="label.style"
-        :class="{
-          disabled: !!label.disabled,
-        }"
-      >
-        {{ label.value }}
-      </span>
-    </div>
+    <div v-if="$slots.extra" class="extra-info"><slot name="extra" /></div>
   </div>
 </template>
-
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, reactive } from "vue";
+import { computed } from "vue";
 import { roundNumber } from "@/util/number";
-
 export interface SpeedometerParams {
-  value: number;
+  value: number | null;
   minValue: number;
   maxValue: number;
   segments: number;
@@ -49,198 +73,147 @@ export interface SpeedometerParams {
   size?: number;
   maxAngle?: number;
 }
-
 const props = defineProps<SpeedometerParams>();
-const speedometerRef = ref<HTMLElement | null>(null);
-const needleRef = ref<HTMLElement | null>(null);
-const centerLabelRef = ref<HTMLElement | null>(null);
-
-const adjustedValue = computed(() => props.value);
-
-const rotationStep = computed(() => (props.maxAngle || 210) / props.segments);
-
-const defaultSize = 300;
-const translateY = computed(() => {
-  const actualHeight = props.size || defaultSize;
-  return actualHeight * (120 / 300);
-});
-
-const styleObj = computed(() => ({
-  width: `${props.size || defaultSize}px`,
-  height: `${props.size || defaultSize}px`,
-}));
-
-const gaugeCenterStyle = reactive({
-  width: `${translateY.value}px`,
-  height: `${translateY.value}px`,
-});
-
-const outerLabels = computed(() => {
-  const labels: {
-    value: number;
-    style: string;
-    disabled: boolean | 0 | undefined;
-  }[] = [];
-  for (let i = 0; i <= props.segments; i++) {
-    const step = (props.maxValue - props.minValue) / props.segments;
-
-    const value = step * i;
-    const rotation = 180 + i * rotationStep.value;
-    const disabled = props.disabledThreshold && props.disabledThreshold < value;
-    labels.push({
-      value: roundNumber(value),
-      style: `transform: rotate(${rotation}deg) translateY(${-translateY.value}px) rotate(-${rotation}deg);`,
-      disabled,
-    });
-  }
-  return labels;
-});
-
-const updateNeedle = (value: number) => {
-  if (needleRef.value && centerLabelRef.value) {
-    const absVal = Math.abs(value);
-    const step = (props.maxValue - props.minValue) / props.segments;
-
-    const rotation = ((absVal - props.minValue) / step) * rotationStep.value;
-
-    needleRef.value.style.transform = `translateY(-100%) rotate(${rotation + 90}deg)`;
-  }
+const sweep = computed(() => Math.max(1, Math.min(300, props.maxAngle ?? 240)));
+const start = computed(() => 90 + (360 - sweep.value) / 2);
+const fraction = (value: number) => {
+  const range = props.maxValue - props.minValue;
+  return range > 0
+    ? Math.max(0, Math.min(1, (value - props.minValue) / range))
+    : 0;
 };
-
-watch(
-  () => props.value,
-  (newValue) => {
-    updateNeedle(newValue);
-  },
+const point = (ratio: number, radius: number) => {
+  const angle = ((start.value + ratio * sweep.value) * Math.PI) / 180;
+  return {
+    x: 150 + Math.cos(angle) * radius,
+    y: 150 + Math.sin(angle) * radius,
+  };
+};
+const arcPath = computed(() => {
+  const first = point(0, 127),
+    last = point(1, 127);
+  return `M ${first.x} ${first.y} A 127 127 0 ${sweep.value > 180 ? 1 : 0} 1 ${last.x} ${last.y}`;
+});
+const valuePercent = computed(() => fraction(Math.abs(props.value ?? 0)) * 100);
+const allowedPercent = computed(
+  () => fraction(props.disabledThreshold ?? props.maxValue) * 100,
 );
-
-onMounted(() => {
-  if (speedometerRef.value) {
-    updateNeedle(adjustedValue.value);
-  }
+const indicator = computed(() => point(valuePercent.value / 100, 127));
+const displayValue = computed(() =>
+  props.value === null ? "—" : roundNumber(props.value),
+);
+const outerLabels = computed(() => {
+  const segments = Math.max(1, Math.round(props.segments));
+  return Array.from({ length: segments + 1 }, (_, index) => {
+    const ratio = index / segments;
+    const value = props.minValue + (props.maxValue - props.minValue) * ratio;
+    return {
+      value: roundNumber(value),
+      position: point(ratio, 145),
+      tickStart: point(ratio, 117),
+      tickEnd: point(ratio, 122),
+      disabled:
+        props.disabledThreshold !== undefined &&
+        value > props.disabledThreshold,
+    };
+  });
 });
 </script>
-
 <style scoped>
 .speedometer {
+  max-width: 100%;
+  color: #e2e8f0;
+  font:
+    12px/1.4 ui-sans-serif,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.dial {
   position: relative;
-  color: var(--color-text);
+  width: 100%;
+  aspect-ratio: 1;
   pointer-events: none;
 }
-
-.gauge {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  position: relative;
-  overflow: hidden;
-}
-
-.gauge::before {
-  content: "";
+svg {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 50%;
-  border: 10px solid var(--robo-color-primary);
-  opacity: 0.5;
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 1;
+  overflow: visible;
 }
-
-.gauge-center {
-  background: var(--color-text);
-  opacity: 0.2;
-  border-radius: 50%;
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 3;
+.arc-track,
+.arc-allowed,
+.arc-value {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
 }
-
-.progress {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%) rotate(135deg);
-  width: 150%;
-  height: 150%;
-  background: conic-gradient(
-    transparent 0 135deg,
-    transparent 135deg 270deg,
-    var(--color-text) 0 90deg,
-    rgba(0, 0, 0, 0.4) 90deg 135deg
-  );
-  border-radius: 50%;
-  z-index: 2;
+.arc-track {
+  stroke: #334155;
 }
-
-.needle {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 45%;
-  height: 2px;
-  background: lightcoral;
-  transform-origin: left;
-  transform: translateX(-50%) rotate(0deg);
-  z-index: 3;
-  transition: transform 0.3s ease;
+.arc-allowed {
+  stroke: #64748b;
 }
-
-.labels {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  flex-direction: column;
-  z-index: 10;
+.arc-value {
+  stroke: #22d3ee;
 }
-
-.center-label {
-  font-size: 2rem;
-  position: absolute;
-  bottom: 40%;
-  right: 10%;
+.tick {
+  stroke: #94a3b8;
+  stroke-width: 1;
 }
-
-.extra-info {
-  font-size: 1rem;
-  position: absolute;
-  bottom: 21%;
-  right: 14%;
+.tick-label {
+  fill: #e2e8f0;
+  font-size: 13px;
+  text-anchor: middle;
+  dominant-baseline: central;
 }
-
-.outer-labels {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  flex-direction: column;
-  z-index: 10;
-}
-
-.outer-labels span {
-  position: absolute;
-  width: 2rem;
-  height: 2rem;
-  text-align: center;
-  transform-origin: bottom center;
-  color: var(--color-text);
-}
-
 .disabled {
-  opacity: 0.5;
+  opacity: 0.4;
+}
+.indicator {
+  fill: #f8fafc;
+  stroke: #22d3ee;
+  stroke-width: 2;
+}
+.dial-center {
+  position: absolute;
+  inset: 17%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: rgb(2 6 23 / 86%);
+}
+.plain-value {
+  position: absolute;
+  inset: 30% 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 42px;
+  font-weight: 600;
+}
+.plain-value small {
+  font-size: 18px;
+  margin-left: 4px;
+}
+.power-reading {
+  position: absolute;
+  bottom: 2%;
+  left: 0;
+  right: 0;
+  height: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.power-reading span {
+  color: #94a3b8;
+}
+.power-reading strong {
+  font-size: 18px;
+  line-height: 22px;
+}
+.extra-info {
+  width: 100%;
 }
 </style>
