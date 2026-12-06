@@ -37,6 +37,7 @@ from app.services.autonomy.motion_control_service import MotionControlService
 from app.services.autonomy.messages import RobotMode
 from app.services.autonomy.topics import ENCODER_STATE, LIDAR_SCAN, STEERING_POSITION
 from app.services.control.settings_service import SettingsService
+from app.services.control.calibration_progress import calibration_snapshot
 
 
 class FakeHardware:
@@ -869,6 +870,152 @@ class TestGuidedCalibration(unittest.IsolatedAsyncioTestCase):
         session.request.direction = "reverse"
         with self.assertRaisesRegex(CalibrationError, "opposite"):
             self.service.analyze(session, CalibrationFinish())
+
+    def heading_run(self, direction: str, speed: float):
+        session = self.session("speed", direction=direction)
+        session.drive_started = 10
+        session.released = 13
+        transform = self.config.localization_sensors.lidar.transform
+        transform.x_m, transform.y_m, transform.yaw_rad = 0.09, -0.03, 0.12
+        session.config = self.config.model_copy(deep=True)
+        sign = 1 if direction == "forward" else -1
+        rate = 0.04
+        for index in range(51):
+            t = index * 0.1
+            moving_t = min(t, 3)
+            heading = rate * moving_t
+            world_x = sign * speed * math.sin(heading) / rate
+            laser_x = (
+                world_x
+                + transform.x_m * math.cos(heading)
+                - transform.y_m * math.sin(heading)
+            )
+            self.now = 10 + t
+            self.publish(ticks=round(sign * speed * moving_t * 10000))
+            scan = self.bus.latest(LIDAR_SCAN)
+            assert scan is not None
+            ranges = []
+            for ray in range(len(scan.ranges_m)):
+                world_angle = (
+                    heading
+                    + transform.yaw_rad
+                    + scan.angle_min_rad
+                    + ray * scan.angle_increment_rad
+                )
+                cosine = math.cos(world_angle)
+                ranges.append((4 - laser_x) / cosine if cosine > 0.01 else math.inf)
+            self.bus.publish(
+                LIDAR_SCAN, scan.model_copy(update={"ranges_m": tuple(ranges)})
+            )
+            session.observations.append(self.service.observation(self.config))
+        return session
+
+    async def test_speed_measurement_compensates_small_heading_drift_in_both_directions(
+        self,
+    ):
+        for direction in ("forward", "reverse"):
+            with self.subTest(direction=direction):
+                session = self.heading_run(direction, 0.06)
+                trial = self.service.analyze(session, CalibrationFinish())
+                self.assertTrue(trial.accepted)
+                self.assertAlmostEqual(trial.mean_speed_mps or 0, 0.06, places=4)
+                self.assertLess(
+                    (trial.maximum_speed_mps or 0) - (trial.minimum_speed_mps or 0),
+                    0.001,
+                )
+                self.assertLess(trial.stopping_distance_m or 0, 0.001)
+
+    async def test_rotation_alone_cannot_be_accepted_as_travel(self):
+        session = self.heading_run("reverse", 0)
+        with self.assertRaisesRegex(CalibrationError, "No measurable movement"):
+            self.service.analyze(session, CalibrationFinish())
+
+    async def test_single_level_refinement_preserves_saved_points_and_checks_monotonicity(
+        self,
+    ):
+        data = self.config.motion_control.model_dump()
+        data.update(
+            {
+                f"{direction}_speed_curve": [
+                    {"power_percent": power, "speed_mps": power * 0.01}
+                    for power in (20, 30, 50)
+                ]
+                for direction in ("forward", "reverse")
+            }
+        )
+        data.update(max_forward_speed_mps=0.5, max_reverse_speed_mps=0.5)
+        self.config.motion_control = type(self.config.motion_control).model_validate(
+            data
+        )
+        self.config.calibration_progress["speed"] = calibration_snapshot(
+            self.config, "speed"
+        )
+        session = self.session("speed", direction="reverse", power_percent=40)
+        self.service.trials = [
+            self.service._trial(session, True, "Measured", mean_speed_mps=0.4)
+            for _ in range(2)
+        ]
+        self.service.trials[1].id = "repeat"
+        selection = CalibrationApply(
+            trial_ids=[trial.id for trial in self.service.trials]
+        )
+        result = self.service.proposed_update(selection)["motion_control"]
+        self.assertEqual(
+            [point["power_percent"] for point in result["forward_speed_curve"]],
+            [20, 30, 50],
+        )
+        self.assertEqual(
+            [point["power_percent"] for point in result["reverse_speed_curve"]],
+            [20, 30, 40, 50],
+        )
+        self.assertEqual(result["max_reverse_speed_mps"], 0.5)
+        for trial in self.service.trials:
+            trial.mean_speed_mps = 0.2
+        with self.assertRaisesRegex(CalibrationError, "increas"):
+            self.service.proposed_update(selection)
+        for trial in self.service.trials:
+            trial.mean_speed_mps = 0.4
+
+        async def apply_settings(
+            changes: PartialHardwareConfig, *, calibration_step=None, expected=None
+        ) -> PartialHardwareConfig:
+            self.config.motion_control = self.config.motion_control.model_validate(
+                {
+                    **self.config.motion_control.model_dump(),
+                    **changes.model_dump(exclude_unset=True)["motion_control"],
+                }
+            )
+            self.config.calibration_progress["speed"] = calibration_snapshot(
+                self.config, "speed"
+            )
+            return changes
+
+        self.service.apply_settings = apply_settings
+        applied = await self.service.apply(selection)
+        self.assertTrue(applied.speed_curves_reusable)
+        self.assertEqual(
+            [p.power_percent for p in self.config.motion_control.reverse_speed_curve],
+            [20, 30, 40, 50],
+        )
+
+        # New trials can match the current setup while persisted curves do not.
+        self.config.steering_servo.calibration_offset = (
+            self.config.steering_servo.calibration_offset or 0
+        ) + 1
+        self.service.trials = [
+            self.service._trial(
+                self.session("speed", direction="reverse", power_percent=40),
+                True,
+                "Measured",
+                mean_speed_mps=0.4,
+            ).model_copy(update={"id": f"fresh-{n}"})
+            for n in range(2)
+        ]
+        self.assertFalse(self.service.status().speed_curves_reusable)
+        with self.assertRaisesRegex(CalibrationError, "at least two power levels"):
+            self.service.proposed_update(
+                CalibrationApply(trial_ids=[t.id for t in self.service.trials])
+            )
 
     def test_speed_curve_requires_repeat_trials_and_increasing_levels(self):
         trial = self.service.analyze(self.speed_session(), CalibrationFinish())

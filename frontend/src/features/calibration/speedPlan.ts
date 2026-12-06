@@ -1,5 +1,6 @@
 import type { Trial } from "@/features/calibration/session";
 import { isNumber } from "@/util/guards";
+import type { MotionControlConfig } from "@/features/settings/stores/robot";
 
 type SpeedTrial = Trial & { mean_speed_mps: number };
 export interface SpeedStep {
@@ -78,4 +79,35 @@ export function speedStepLabel(
   step: Pick<SpeedStep, "direction" | "power">,
 ): string {
   return `${step.direction === "forward" ? "Forward" : "Reverse"} at ${step.power}%`;
+}
+
+/** Review all complete groups from this setup, including powers outside the next run. */
+export function speedApplyPlan(
+  trials: Trial[],
+  motion: MotionControlConfig,
+  reuseSaved: boolean,
+) {
+  const completeSteps = speedPlan(trials).steps.filter(
+    (step) => step.trials.length >= 2,
+  );
+  const directions = (["forward", "reverse"] as const).map((direction) => {
+    const powers = new Set(
+      reuseSaved
+        ? motion[`${direction}_speed_curve`].map((point) => point.power_percent)
+        : [],
+    );
+    completeSteps
+      .filter((step) => step.direction === direction)
+      .forEach((step) => powers.add(step.power));
+    return { direction, count: powers.size };
+  });
+  return {
+    ready: completeSteps.length > 0 && directions.every(({ count }) => count >= 2),
+    selectedIds: completeSteps.flatMap((step) =>
+      step.trials.map((trial) => trial.id),
+    ),
+    missing: directions
+      .filter(({ count }) => count < 2)
+      .map(({ direction, count }) => `${direction}: ${count}/2 power levels`),
+  };
 }

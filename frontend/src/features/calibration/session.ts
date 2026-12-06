@@ -27,6 +27,7 @@ export interface Trial {
   config_fingerprint?: string;
 }
 export interface CalibrationStatus {
+  speed_curves_reusable?: boolean;
   lidar?: {
     state: "disabled" | "no_scan" | "stale" | "too_few_points" | "narrow_wall" | "uneven_wall" | "angled_wall" | "ready";
     message: string;

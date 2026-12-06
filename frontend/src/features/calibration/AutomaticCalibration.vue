@@ -73,9 +73,10 @@
           </label>
         </div>
         <p class="text-sm">
-          Choose at least two levels. Two agreeing measurements per direction
-          and level are required. Lower intermediate levels are measured first
-          when needed to increase power gradually.
+          Choose one or more levels for this run. Accepted measurements are kept.
+          Saving a speed curve requires at least two measured powers in each direction,
+          with two agreeing measurements per power. Lower intermediate levels are
+          measured first when needed to increase power gradually.
         </p>
       </fieldset>
       <label class="block text-sm font-semibold"
@@ -129,7 +130,14 @@
       >
         Open sensor connections
       </button>
-      <p v-if="clearanceIssue" role="alert" class="text-amber-700 dark:text-amber-300">{{ clearanceIssue }}</p>
+      <p v-if="selectionIssue" role="alert">{{ selectionIssue }}</p>
+      <p v-if="kind === 'speed' && savePlan.missing.length" class="text-sm" aria-label="Speed curve readiness">
+        Before saving: {{ savePlan.missing.join(' · ') }}. You can measure one power at a time.
+      </p>
+      <p v-if="kind === 'speed' && !status?.speed_curves_reusable && (savedForwardPowers || savedReversePowers)" class="text-sm">
+        Saved points are not confirmed for this setup. Measure at least two powers in each direction to build replacement curves.
+      </p>
+      <p v-if="clearanceIssue && !plan.complete" role="alert" class="text-amber-700 dark:text-amber-300">{{ clearanceIssue }}</p>
       <p v-if="!stoppingReady" role="alert">Complete Driving speed first.</p>
       <p v-if="error" role="alert" class="text-red-600 dark:text-red-300">
         {{ error }}
@@ -213,7 +221,7 @@ import {
   type CalibrationStatus,
   type Trial,
 } from "./session";
-import { speedPlan, speedStepLabel } from "./speedPlan";
+import { speedPlan, speedStepLabel, speedApplyPlan } from "./speedPlan";
 import { stoppingPlan } from "./stoppingPlan";
 import { guideProgress } from "./progress";
 import { reviewLines, trialSummary } from "./guides";
@@ -318,25 +326,22 @@ const clearanceIssue = computed(() => {
     return "Both directions are inside the stop boundary. Reposition the robot in a longer clear space.";
   return "";
 });
-const canStart = computed(
-  () =>
-    status.value &&
-    !status.value.active &&
-    !status.value.blockers.length &&
-    !clearanceIssue.value &&
-    stoppingReady.value &&
-    (props.kind !== "speed" ||
-      (levels.value.filter((v) => v <= limit.value).length >= 2 &&
-        plannedLevels.value.length >= 2)) &&
-    Number.isFinite(stopCm.value) &&
-    stopCm.value >= 20 &&
-    stopCm.value <= 500,
-);
+const savePlan = computed(() => speedApplyPlan(trials.value, store.data.motion_control, status.value?.speed_curves_reusable === true));
+const selectedForSave = computed(() => props.kind === "speed" ? savePlan.value.selectedIds : plan.value.selectedIds);
+const selectionIssue = computed(() => props.kind === "speed" && !levels.value.some((v) => v <= limit.value)
+  ? "Choose at least one motor power to measure." : "");
+const canStart = computed(() => {
+  if (!status.value || status.value.active || selectionIssue.value) return false;
+  if (plan.value.complete) return props.kind !== "speed" || savePlan.value.ready;
+  return !status.value.blockers.length && !clearanceIssue.value && stoppingReady.value &&
+    Number.isFinite(stopCm.value) && stopCm.value >= 20 && stopCm.value <= 500;
+});
 let lease: CalibrationLease | null = null;
 let id: string | null = null;
 let mounted = true;
 let generation = 0;
 let lastDirection: Trial["direction"] = "reverse";
+let positioning = false;
 let attempts = new Map<string, number>();
 let timer: ReturnType<typeof setInterval>;
 let pollTicks = 0;
@@ -377,6 +382,10 @@ async function nextRun() {
   }
   if (plan.value.complete) {
     running.value = false;
+    if (props.kind === "speed" && !savePlan.value.ready) {
+      message.value = "Selected powers measured. Choose another power to complete the speed curves; accepted measurements are kept.";
+      return;
+    }
     await preview();
     return;
   }
@@ -387,6 +396,7 @@ async function nextRun() {
   );
   const direction = lastDirection === "forward" ? "reverse" : "forward";
   const step = group.find((s) => s.direction === direction) ?? group[0];
+  positioning = step.trials.length >= 2;
   const key = `${step.direction}-${step.power}`;
   if ((attempts.get(key) ?? 0) >= 4) {
     running.value = false;
@@ -423,7 +433,9 @@ async function nextRun() {
     id = result.session_id;
     status.value = result;
     lastDirection = step.direction;
-    message.value = `${speedStepLabel(step)} — starting automatically. Attempt ${attempts.get(key)} of 4.`;
+    message.value = positioning
+      ? `${speedStepLabel(step)} — return run to make room for the next measurement.`
+      : `${speedStepLabel(step)} — starting automatically. Attempt ${attempts.get(key)} of 4.`;
     lease = new CalibrationLease(id, receive, (reason) => {
       error.value = reason;
       void stop();
@@ -440,7 +452,7 @@ function receive(result: CalibrationStatus) {
   if (!mounted || !running.value) return;
   status.value = result;
   if (result.active) {
-    message.value = `${lastDirection === "forward" ? "Forward" : "Reverse"} — ${result.driving ? "measuring speed" : "waiting for the robot to settle"} (${result.elapsed_s.toFixed(1)} s)`;
+    message.value = `${lastDirection === "forward" ? "Forward" : "Reverse"} — ${result.driving ? (positioning ? "return run to make room" : "measuring speed") : "waiting for the robot to settle"} (${result.elapsed_s.toFixed(1)} s)`;
     return;
   }
   const trial = result.trials.find((t) => t.id === id);
@@ -456,9 +468,9 @@ function receive(result: CalibrationStatus) {
     skippedLevels.value.push(trial.power_percent);
     activeLevels.value =
       activeLevels.value?.filter((v) => v !== trial.power_percent) ?? [];
-    if (activeLevels.value.length < 2) {
+    if (activeLevels.value.length < 1) {
       running.value = false;
-      error.value = `${trial.power_percent}% is below measurable driving speed. Select at least two higher powers to measure.`;
+      error.value = `${trial.power_percent}% is below measurable driving speed. Select a higher power to measure.`;
       return;
     }
     void nextRun();
@@ -486,7 +498,7 @@ async function preview() {
   busy.value = true;
   try {
     proposal.value = await robotApi.post(`${calibrationPath}/preview`, {
-      trial_ids: plan.value.selectedIds,
+      trial_ids: selectedForSave.value,
     });
     message.value = "Sequence complete. Review and save the measured results.";
   } catch (e) {
@@ -500,7 +512,7 @@ async function apply() {
   error.value = "";
   try {
     await robotApi.post(`${calibrationPath}/apply`, {
-      trial_ids: plan.value.selectedIds,
+      trial_ids: selectedForSave.value,
     });
     store.data = await robotApi.get<Data>("px/api/settings/config");
     proposal.value = null;

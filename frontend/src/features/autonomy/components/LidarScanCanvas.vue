@@ -161,26 +161,6 @@ const draw = () => {
     context.closePath();
     context.fillStyle = "rgba(59, 130, 246, 0.18)";
     context.fill();
-    const { wallDistance, wallAngle } = props.calibration;
-    if (wallDistance !== null && wallAngle !== null) {
-      const halfWidth = Math.min(
-        displayRange.value,
-        wallDistance * Math.tan(Math.PI / 10),
-      );
-      const slope = Math.tan((wallAngle * Math.PI) / 180);
-      context.strokeStyle = "rgb(52, 211, 153)";
-      context.lineWidth = 3;
-      context.beginPath();
-      context.moveTo(
-        center - halfWidth * scale,
-        center - (wallDistance + slope * halfWidth) * scale,
-      );
-      context.lineTo(
-        center + halfWidth * scale,
-        center - (wallDistance - slope * halfWidth) * scale,
-      );
-      context.stroke();
-    }
   }
 
   context.fillStyle = "rgb(34, 211, 238)";
@@ -208,6 +188,29 @@ const draw = () => {
     context.beginPath();
     context.arc(x, y, 1.7, 0, Math.PI * 2);
     context.fill();
+  }
+
+  if (props.calibration) {
+    const { wallDistance, wallAngle } = props.calibration;
+    if (wallDistance !== null && wallAngle !== null) {
+      const halfWidth = Math.min(
+        displayRange.value,
+        wallDistance * Math.tan(Math.PI / 10),
+      );
+      const slope = Math.tan((wallAngle * Math.PI) / 180);
+      context.strokeStyle = "rgb(52, 211, 153)";
+      context.lineWidth = 3;
+      context.beginPath();
+      context.moveTo(
+        center - halfWidth * scale,
+        center - (wallDistance + slope * halfWidth) * scale,
+      );
+      context.lineTo(
+        center + halfWidth * scale,
+        center - (wallDistance - slope * halfWidth) * scale,
+      );
+      context.stroke();
+    }
   }
 
   context.fillStyle = "rgb(226, 232, 240)";

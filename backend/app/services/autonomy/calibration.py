@@ -36,6 +36,7 @@ from app.services.autonomy.topics import (
     STEERING_POSITION,
 )
 from app.services.control.settings_service import SettingsService
+from app.services.control.calibration_progress import calibration_snapshot
 
 
 class CalibrationError(ValueError):
@@ -77,6 +78,44 @@ class Observation:
     imu_time_s: float | None
     sensor_angle: float | None
     lidar: CalibrationLidarStatus | None = None
+    wall_angle_rad: float = 0.0
+
+
+def wall_travel_delta(previous: Observation, current: Observation) -> float:
+    """Signed path increment toward/away from one fixed wall at the rear axle.
+
+    For wall x - slope*y = b, normal distance is b*cos(angle). Its change is
+    travel projected onto the wall normal; the mean cosine removes that
+    projection over a scan interval. Rotation about the rear axle alone gives
+    zero travel, including with a translated LiDAR mount.
+    """
+    assert previous.wall_m is not None and current.wall_m is not None
+    before_cos = math.cos(previous.wall_angle_rad)
+    after_cos = math.cos(current.wall_angle_rad)
+    return (current.wall_m * after_cos - previous.wall_m * before_cos) / (
+        (before_cos + after_cos) / 2
+    )
+
+
+def wall_travel_points(observations: list[Observation]) -> list[tuple[float, float]]:
+    samples = sorted(
+        {
+            obs.wall_time_s: obs
+            for obs in observations
+            if obs.wall_time_s is not None and obs.wall_m is not None
+        }.items()
+    )
+    if not samples:
+        return []
+    timestamp, previous = samples[0]
+    assert previous.wall_m is not None
+    distance = previous.wall_m * math.cos(previous.wall_angle_rad)
+    points = [(timestamp, distance)]
+    for timestamp, current in samples[1:]:
+        distance += wall_travel_delta(previous, current)
+        points.append((timestamp, distance))
+        previous = current
+    return points
 
 
 @dataclass
@@ -338,6 +377,7 @@ class GuidedCalibrationService:
             ),
             angle,
             lidar,
+            math.radians(lidar.wall_angle_deg or 0),
         )
 
     def blockers(
@@ -436,6 +476,12 @@ class GuidedCalibrationService:
                 )
         return errors
 
+    @staticmethod
+    def speed_curves_reusable(config: HardwareConfig) -> bool:
+        return config.calibration_progress.get("speed") == calibration_snapshot(
+            config, "speed"
+        )
+
     def status(
         self,
         kind: str = "wheel_distance",
@@ -460,6 +506,7 @@ class GuidedCalibrationService:
         return CalibrationStatus(
             active=session is not None,
             max_power_percent=self._power_ceiling,
+            speed_curves_reusable=self.speed_curves_reusable(config),
             session_id=session.id if session else None,
             kind=request.kind,
             driving=bool(session and session.driving),
@@ -682,7 +729,7 @@ class GuidedCalibrationService:
             and abs(obs.gyro - session.config.pose_estimation.imu_yaw_bias_radps) > 0.15
         ):
             raise CalibrationError(
-                "The robot turned. Straighten the wheels and repeat the trial."
+                f"Turning too quickly: {math.degrees(abs(obs.gyro - session.config.pose_estimation.imu_yaw_bias_radps)):.1f}°/s (limit {math.degrees(0.15):.1f}°/s). Reposition the robot and check that the wheels return to centre."
             )
         previous = next(
             (
@@ -698,7 +745,7 @@ class GuidedCalibrationService:
             and obs.wall_m is not None
             and session.driving
         ):
-            wrong_direction = (obs.wall_m - previous.wall_m) * (
+            wrong_direction = wall_travel_delta(previous, obs) * (
                 1 if session.request.direction == "forward" else -1
             )
             if wrong_direction > 0.02:
@@ -820,15 +867,11 @@ class GuidedCalibrationService:
     def _settled(self, session: Session) -> bool:
         if session.released is None:
             return False
-        points = sorted(
-            {
-                obs.wall_time_s: obs.wall_m
-                for obs in session.observations
-                if obs.wall_time_s is not None
-                and obs.wall_m is not None
-                and obs.wall_time_s >= max(session.released + 0.3, self.clock() - 0.8)
-            }.items()
-        )
+        points = [
+            (timestamp, distance)
+            for timestamp, distance in wall_travel_points(session.observations)
+            if timestamp >= max(session.released + 0.3, self.clock() - 0.8)
+        ]
         return (
             len(points) >= 4
             and points[-1][0] - points[0][0] >= 0.5
@@ -1064,13 +1107,7 @@ class GuidedCalibrationService:
             raise CalibrationError(
                 "Wait at least one second after releasing the drive button."
             )
-        points = sorted(
-            {
-                obs.wall_time_s: obs.wall_m
-                for obs in observations
-                if obs.wall_time_s is not None and obs.wall_m is not None
-            }.items()
-        )
+        points = wall_travel_points(observations)
         # Use sensor timestamps, exclude initial acceleration and the stop phase.
         moving = [
             (t, d)
@@ -1355,11 +1392,11 @@ class GuidedCalibrationService:
         for direction in ("forward", "reverse"):
             samples = [t for t in selected if t.direction == direction]
             levels = sorted({t.power_percent for t in samples})
-            if len(levels) < 2:
-                raise CalibrationError(
-                    "Select two or more power levels in each direction, with two trials per level."
-                )
-            curve = []
+            curve_by_power = {
+                point.power_percent: point.model_dump()
+                for point in getattr(config.motion_control, f"{direction}_speed_curve")
+                if self.speed_curves_reusable(config)
+            }
             for power in levels:
                 speeds = [
                     t.mean_speed_mps
@@ -1370,8 +1407,21 @@ class GuidedCalibrationService:
                     raise CalibrationError(
                         f"Repeat {direction} at {power}%: two trials must agree within 10%."
                     )
-                curve.append(
-                    {"power_percent": power, "speed_mps": statistics.median(speeds)}
+                curve_by_power[power] = {
+                    "power_percent": power,
+                    "speed_mps": statistics.median(speeds),
+                }
+            curve = [curve_by_power[power] for power in sorted(curve_by_power)]
+            if len(curve) < 2:
+                raise CalibrationError(
+                    f"Measure at least two power levels for {direction}, with two agreeing trials per level. Completed trials are retained."
+                )
+            if any(
+                right["speed_mps"] <= left["speed_mps"]
+                for left, right in zip(curve, curve[1:])
+            ):
+                raise CalibrationError(
+                    f"The {direction} speeds must increase with motor power. Review the new measurements and neighbouring saved levels before saving."
                 )
             curves[f"{direction}_speed_curve"] = curve
             curves[f"max_{direction}_speed_mps"] = curve[-1]["speed_mps"]
@@ -1403,6 +1453,8 @@ class GuidedCalibrationService:
                 fingerprint = config_fingerprint(self.settings.saved_settings)
                 for direction in ("forward", "reverse"):
                     directional = [t for t in selected if t.direction == direction]
+                    if not directional:
+                        continue
                     highest = max(t.power_percent for t in directional)
                     self.trials.extend(
                         trial.model_copy(

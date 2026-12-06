@@ -91,6 +91,7 @@ class CalibrationLidarStatus(BaseModel):
 class CalibrationStatus(BaseModel):
     active: bool = False
     max_power_percent: int = 20
+    speed_curves_reusable: bool = False
     session_id: str | None = None
     kind: CalibrationKind | None = None
     driving: bool = False

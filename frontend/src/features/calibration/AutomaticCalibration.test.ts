@@ -195,13 +195,60 @@ describe("automatic calibration", () => {
     expect(starts[1].direction).toBe("reverse");
   });
 
-  it("requires two selected levels within the motor limit", async () => {
+  it("allows one level within the motor limit and explains what remains before saving", async () => {
     store.data.motors.forEach((m) => {
       m.enabled = true;
       m.max_speed = 20;
     });
     await flush();
-    expect(button("Start automatic").disabled).toBe(true);
+    expect(button("Start automatic").disabled).toBe(false);
+    button("Start automatic").click();
+    await flush();
+    expect(starts).toHaveLength(4);
+    expect(starts.every((start) => start.power_percent === 20)).toBe(true);
+    expect(root.textContent).toContain("forward: 1/2 power levels");
+    expect(root.textContent).toContain("Choose another power");
+    expect(post.mock.calls.some(([path]) => path.endsWith("/preview"))).toBe(false);
+  });
+
+  it("resumes only 40% and retains completed groups outside the next run", async () => {
+    status.max_power_percent = 50;
+    status.front_clearance_m = 0.7;
+    status.rear_clearance_m = 1.5;
+    for (const direction of ["forward", "reverse"] as const) {
+      for (const power of direction === "forward" ? [30, 40, 50] : [30]) {
+        starts.push({ direction, power_percent: power, automatic: true });
+        for (const n of [1, 2]) {
+          status.session_id = `recorded-${direction}-${power}-${n}`;
+          status.trials.push(trial());
+        }
+      }
+    }
+    starts = [];
+    status.session_id = null;
+    for (const checkbox of root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+      if (checkbox.checked !== (checkbox.value === "40")) { checkbox.click(); await flush(); }
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    await flush();
+    expect(button("Start automatic").disabled).toBe(false);
+    button("Start automatic").click();
+    await flush();
+    expect(starts.map((start) => [start.direction, start.power_percent])).toEqual([
+      ["reverse", 40], ["forward", 40], ["reverse", 40],
+    ]);
+    const ids = post.mock.calls.find(([path]) => path.endsWith("/preview"))?.[1].trial_ids;
+    expect(ids).toContain("recorded-forward-50-1");
+    expect(ids).toContain("recorded-reverse-30-1");
+    expect(ids).toContain("run-3");
+    expect(button("Accept measurements")).toBeDefined();
+  });
+
+  it("explains an empty power selection beside Start", async () => {
+    for (const checkbox of root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:checked')) { checkbox.click(); await flush(); }
+    await flush();
+    expect(button("Review measurements").disabled).toBe(true);
+    expect(root.textContent).toContain("Choose at least one motor power to measure");
   });
 
   it("skips an immobile low power and completes the higher selected levels", async () => {

@@ -21,6 +21,12 @@
         axle.</template
       >
     </p>
+    <p v-if="status?.lidar?.wall_angle_deg != null" class="text-sm">
+      Angle to wall: {{ Math.abs(status.lidar.wall_angle_deg).toFixed(1) }}°.
+      Keep below 8° throughout the run. Small changes in heading are included
+      in the distance measurement. If the robot keeps turning, reposition it
+      and check the steering centre before retrying.
+    </p>
     <div class="grid gap-2 sm:grid-cols-2">
       <p
         v-for="side in sides"

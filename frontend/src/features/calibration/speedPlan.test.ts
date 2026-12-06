@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { Trial } from "@/features/calibration/session";
-import { speedPlan } from "@/features/calibration/speedPlan";
+import { speedApplyPlan, speedPlan } from "@/features/calibration/speedPlan";
+import { createPinia } from "pinia";
+import { useRobotStore } from "@/features/settings/stores";
 
 function trials(
   direction: Trial["direction"],
@@ -28,6 +31,32 @@ function trials(
 }
 
 describe("speed calibration plan", () => {
+  it("reviews all completed groups and excludes an incomplete power", () => {
+    const motion = useRobotStore(createPinia()).data.motion_control;
+    const samples = [30, 40, 50].flatMap((power) => trials("forward", power, [power / 100, power / 100]));
+    samples.push(...trials("reverse", 30, [0.3, 0.3]), ...trials("reverse", 40, [0.4, 0.4]), ...trials("reverse", 50, [0.5]));
+    const plan = speedApplyPlan(samples, motion, false);
+    expect(plan.ready).toBe(true);
+    expect(plan.selectedIds).toContain("forward-50-0");
+    expect(plan.selectedIds).not.toContain("reverse-50-0");
+    expect(plan.selectedIds).toHaveLength(10);
+  });
+
+  it("reuses saved points only when the backend confirms their setup", () => {
+    const motion = useRobotStore(createPinia()).data.motion_control;
+    motion.forward_speed_curve = motion.reverse_speed_curve = [
+      { power_percent: 20, speed_mps: 0.2 },
+      { power_percent: 30, speed_mps: 0.3 },
+    ];
+    const samples = trials("reverse", 40, [0.4, 0.4]);
+    expect(speedApplyPlan(samples, motion, true).ready).toBe(true);
+    expect(speedApplyPlan(samples, motion, false)).toMatchObject({
+      ready: false,
+      missing: ["forward: 0/2 power levels", "reverse: 1/2 power levels"],
+    });
+    expect(speedApplyPlan([], motion, true).ready).toBe(false);
+  });
+
   it("keeps every selected power through 50% in the measured curve", () => {
     const samples = [20, 30, 40, 50].flatMap((power) => [
       ...trials("forward", power, [power / 100, power / 100]),
